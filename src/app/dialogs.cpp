@@ -1234,36 +1234,58 @@ double parse_end(const wxString &text, const Meter &meter) {
 
 // -- PantheraDialog --------------------------------------------------------------
 
-// -- CloseRestsDialog --------------------------------------------------------------------
+// -- ImportSettingsDialog ----------------------------------------------------------------
 
-CloseRestsDialog::CloseRestsDialog(wxWindow *parent, bool on, double beats, bool in_words)
-    : wxDialog(parent, wxID_ANY, "Close short rests"), was_(beats) {
+ImportSettingsDialog::ImportSettingsDialog(wxWindow *parent, const Settings &settings)
+    : wxDialog(parent, wxID_ANY, "Import settings"), was_(settings.close_rests_beats) {
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
     on_ = new wxCheckBox(this, wxID_ANY, "&Close short rests when importing MIDI");
-    on_->SetValue(on);
+    on_->SetValue(settings.close_rests);
     on_->SetToolTip("A MIDI file often leaves a little gap between two notes. With this on, a rest between two "
                     "notes no longer than the length below is taken out and the note before it held on, so the "
                     "line is sung legato. A VocalWriter song is made for VocalWriter already and keeps its "
                     "rests.");
     outer->Add(on_, 0, wxALL, 6);
-    beats_ = new wxTextCtrl(this, wxID_ANY, W(fmt_g(beats)), wxDefaultPosition, wxSize(80, -1));
+    beats_ = new wxTextCtrl(this, wxID_ANY, W(fmt_g(settings.close_rests_beats)), wxDefaultPosition, wxSize(80, -1));
     labelled(this, outer, "Longest rest to close", beats_, 0, "in beats; 0.25 is a sixteenth note");
-    enable_labelled(beats_, on);
+    enable_labelled(beats_, settings.close_rests);
     on_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &) { enable_labelled(beats_, on_->GetValue()); });
     // whatever the length, and with the box above ticked or not
     words_ = new wxCheckBox(this, wxID_ANY, "Always close a rest in the &middle of a word");
-    words_->SetValue(in_words);
+    words_->SetValue(settings.close_word_rests);
     words_->SetToolTip("A rest between two syllables of one word, as \"al-\" and \"right\" with a gap between "
                        "them, is taken out however long it is, the syllable before it held on.");
     outer->Add(words_, 0, wxALL, 6);
+    // each of these has its own key in the main window as well
+    velocities_ = new wxCheckBox(this, wxID_ANY, K("Remove note &velocities from sung tracks (Ctrl+Shift+E)"));
+    velocities_->SetValue(settings.remove_note_velocities);
+    velocities_->SetToolTip("The sung parts of a MIDI file keep the track's velocity alone.");
+    outer->Add(velocities_, 0, wxALL, 6);
+    volumes_ = new wxCheckBox(this, wxID_ANY, K("Remove v&olume changes from sung tracks (Ctrl+Shift+L)"));
+    volumes_->SetValue(settings.remove_volume_changes);
+    volumes_->SetToolTip("The sung parts of a MIDI file keep the track's volume alone, without the swells on "
+                         "their notes.");
+    outer->Add(volumes_, 0, wxALL, 6);
+    held_ = new wxCheckBox(this, wxID_ANY,
+                           K("Sing a vowel &held over several notes on its first sound, on import and in Add word "
+                             "(Ctrl+Shift+D)"));
+    held_->SetValue(settings.plain_held_vowels);
+    held_->SetToolTip("The vowel's whole sound on the last note alone: \"day\" over three notes is d EH, EH, EY "
+                      "rather than d EY, EY, EY; YU on the first alone, \"few\" as f YU, UW, UW.");
+    outer->Add(held_, 0, wxALL, 6);
     outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
     SetSizerAndFit(outer);
     on_->SetFocus();
 }
 
-double CloseRestsDialog::beats() const {
+void ImportSettingsDialog::apply(Settings &settings) const {
     double v = 0;
-    return read_number(beats_->GetValue(), &v) && v > 0 ? v : was_;
+    settings.close_rests = on_->GetValue();
+    settings.close_rests_beats = read_number(beats_->GetValue(), &v) && v > 0 ? v : was_;
+    settings.close_word_rests = words_->GetValue();
+    settings.remove_note_velocities = velocities_->GetValue();
+    settings.remove_volume_changes = volumes_->GetValue();
+    settings.plain_held_vowels = held_->GetValue();
 }
 
 PantheraDialog::PantheraDialog(wxWindow *parent, const std::string &folder)

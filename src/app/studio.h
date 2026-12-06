@@ -220,7 +220,8 @@ private:
     void on_soundbanks(wxCommandEvent &);
     int soundbank_slot();
     std::string soundbank_name(int slot) const;
-    void on_close_rests(wxCommandEvent &);
+    void on_import_settings(wxCommandEvent &);
+    std::string rests_said() const;
     double rests_to_close() const;
     void on_remove_velocities(wxCommandEvent &);
     void on_remove_volumes(wxCommandEvent &);
@@ -348,10 +349,7 @@ private:
     wxMenuItem *mi_play_ = nullptr;
     wxMenuItem *mi_metronome_ = nullptr;
     wxMenuItem *mi_auto_preview_ = nullptr;
-    wxMenuItem *mi_remove_velocities_ = nullptr;
-    wxMenuItem *mi_remove_volumes_ = nullptr;
     wxMenuItem *mi_own_path_ = nullptr;
-    wxMenuItem *mi_plain_held_ = nullptr;
     wxMenuItem *mi_octave_instruments_ = nullptr;
     wxMenuItem *mi_follow_ = nullptr;
     wxMenuItem *mi_show_unfinished_ = nullptr;

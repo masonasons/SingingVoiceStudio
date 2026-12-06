@@ -45,9 +45,9 @@ enum {
     ID_ADD_REST, ID_IMPORT, ID_EXPORT, ID_AUTO_PREVIEW, ID_PANTHERA, ID_EXPORT_TRACKS,
     ID_BAR_REST, ID_GOTO_BAR, ID_METRONOME, ID_PLAY_PAUSE, ID_PANES,
     ID_TRACK_NEW, ID_TRACK_BACKING, ID_TRACK_EDIT, ID_TRACK_REMOVE, ID_TRACK_MUTE, ID_TRACK_SOLO,
-    ID_TRACK_UP, ID_TRACK_DOWN, ID_PREVIEW_TIMER, ID_RECOVERY_TIMER, ID_ADD_CONTROLLER, ID_CLOSE_RESTS,
-    ID_REMOVE_VELOCITIES, ID_APPEND, ID_OWN_PATH, ID_PLAIN_HELD, ID_FOLLOW, ID_FOLLOW_TIMER, ID_EXPORT_TIMER,
-    ID_EXPORT_MIDI, ID_ADD_WORD_EXISTING, ID_OCTAVE_INSTRUMENTS, ID_ADD_TEXT, ID_REMOVE_VOLUMES,
+    ID_TRACK_UP, ID_TRACK_DOWN, ID_PREVIEW_TIMER, ID_RECOVERY_TIMER, ID_ADD_CONTROLLER, ID_IMPORT_SETTINGS,
+    ID_APPEND, ID_OWN_PATH, ID_FOLLOW, ID_FOLLOW_TIMER, ID_EXPORT_TIMER,
+    ID_EXPORT_MIDI, ID_ADD_WORD_EXISTING, ID_OCTAVE_INSTRUMENTS, ID_ADD_TEXT,
     ID_TRACK_TRANSPOSE_UP, ID_TRACK_TRANSPOSE_DOWN, ID_TRACK_OCTAVE_UP, ID_TRACK_OCTAVE_DOWN, ID_SOUNDBANKS,
     ID_NOTE_TO_REST, ID_TRACK_LOUDER, ID_TRACK_QUIETER, ID_TRACK_PAN_LEFT, ID_TRACK_PAN_RIGHT,
     ID_SHOW_UNFINISHED, ID_TRACK_CUT, ID_TRACK_COPY, ID_TRACK_PASTE,
@@ -500,22 +500,11 @@ void Studio::build_menu() {
     mi_auto_preview_ = prefs->AppendCheckItem(ID_AUTO_PREVIEW, K("&Preview notes as they change\tCtrl+Shift+P"),
                                               "Hear a note whenever its pitch or length is nudged");
     mi_auto_preview_->Check(settings_.auto_preview);
-    prefs->Append(ID_CLOSE_RESTS, K("Close short &rests when importing MIDI...\tCtrl+Shift+I"),
-                  "Take out the short rests between notes when a MIDI file comes in");
-    mi_remove_velocities_ =
-        prefs->AppendCheckItem(ID_REMOVE_VELOCITIES, K("Remove note &velocities from sung tracks when importing MIDI\tCtrl+Shift+E"),
-                               "Give the sung parts of a MIDI file the track's velocity alone");
-    mi_remove_velocities_->Check(settings_.remove_note_velocities);
-    mi_remove_volumes_ = prefs->AppendCheckItem(
-        ID_REMOVE_VOLUMES, K("Remove volume &changes from sung tracks when importing MIDI\tCtrl+Shift+L"),
-        "Give the sung parts of a MIDI file the track's volume alone, without the swells on their notes");
-    mi_remove_volumes_->Check(settings_.remove_volume_changes);
-    mi_plain_held_ = prefs->AppendCheckItem(
-        ID_PLAIN_HELD,
-        K("Sing a vowel &held over several notes on its first sound when importing MIDI or adding a word\tCtrl+Shift+D"),
-        "The vowel's whole sound on the last note alone: \"day\" over three notes is d EH, EH, EY rather than d EY, EY, "
-        "EY; YU on the first alone, \"few\" as f YU, UW, UW");
-    mi_plain_held_->Check(settings_.plain_held_vowels);
+    // the import settings each keep a key of their own too, Ctrl+Shift+E, L
+    // and D, which on_playback_shortcut answers
+    prefs->Append(ID_IMPORT_SETTINGS, K("&Import settings...\tCtrl+Shift+I"),
+                  "How a MIDI file comes in: the rests closed, and what the sung tracks keep of their velocities, "
+                  "volume changes and held vowels");
     mi_octave_instruments_ = prefs->AppendCheckItem(
         ID_OCTAVE_INSTRUMENTS,
         K("Compensate for the different &octave of certain instruments when using GM Soundbank during playback and "
@@ -607,11 +596,8 @@ void Studio::build_menu() {
     on(ID_AUTO_PREVIEW, &Studio::on_auto_preview);
     on(ID_PANTHERA, &Studio::on_panthera);
     on(ID_SOUNDBANKS, &Studio::on_soundbanks);
-    on(ID_CLOSE_RESTS, &Studio::on_close_rests);
-    on(ID_REMOVE_VELOCITIES, &Studio::on_remove_velocities);
-    on(ID_REMOVE_VOLUMES, &Studio::on_remove_volumes);
+    on(ID_IMPORT_SETTINGS, &Studio::on_import_settings);
     on(ID_OWN_PATH, &Studio::on_own_path);
-    on(ID_PLAIN_HELD, &Studio::on_plain_held);
     on(ID_OCTAVE_INSTRUMENTS, &Studio::on_octave_instruments);
     on(ID_FOLLOW, &Studio::on_follow);
     on(ID_SHOW_UNFINISHED, &Studio::on_show_unfinished);
@@ -619,18 +605,27 @@ void Studio::build_menu() {
 }
 
 //: Ctrl+H and Ctrl+P (Option+H and Cmd+P on a Mac) played directly, without
-//: a menu activation announcement.
+//: a menu activation announcement; and Ctrl+Shift+E, L and D, the import
+//: settings with keys of their own, which have no menu item to carry them.
 void Studio::on_playback_shortcut(wxKeyEvent &evt) {
     int code = evt.GetKeyCode();
     bool mac = is_mac();
-    if (evt.ShiftDown() || (mac && evt.RawControlDown())) {
+    wxCommandEvent e;
+    if (mac && evt.RawControlDown()) {
         evt.Skip();
         return;
     }
     // CmdDown is the Control key on Windows and Command on a Mac
+    if (evt.ShiftDown()) {
+        bool keys = evt.CmdDown() && !evt.AltDown();
+        if (keys && code == 'E') on_remove_velocities(e);
+        else if (keys && code == 'L') on_remove_volumes(e);
+        else if (keys && code == 'D') on_plain_held(e);
+        else evt.Skip();
+        return;
+    }
     bool command = evt.CmdDown() && !evt.AltDown();
     bool hear = mac ? (evt.AltDown() && !evt.CmdDown()) : command;
-    wxCommandEvent e;
     if (code == 'H' && hear) {
         on_hear(e);
         return;
@@ -692,46 +687,74 @@ void Studio::on_auto_preview(wxCommandEvent &) {
         (kept ? "" : ", for this sitting only: the settings file could not be written"));
 }
 
-//: A setting of the program too: whether a MIDI import closes short rests.
-void Studio::on_close_rests(wxCommandEvent &) {
-    CloseRestsDialog dlg(this, settings_.close_rests, settings_.close_rests_beats, settings_.close_word_rests);
-    if (dlg.ShowModal() != wxID_OK) return;
-    settings_.close_rests = dlg.on();
-    settings_.close_rests_beats = dlg.beats();
-    settings_.close_word_rests = dlg.in_words();
-    bool kept = save_settings(settings_);
+namespace {
+
+//: What each import setting with a key of its own does, on or off.
+const char *velocities_said(bool on) {
+    return on ? "importing MIDI removes the note velocities from the sung tracks"
+              : "importing MIDI keeps every note's velocity";
+}
+
+const char *volumes_said(bool on) {
+    return on ? "importing MIDI removes the volume changes from the sung tracks, leaving the track's volume"
+              : "importing MIDI keeps the volume changes on the sung tracks";
+}
+
+const char *held_said(bool on) {
+    return on ? "importing MIDI and adding a word sing a vowel held over several notes on its first sound until the "
+                "last of them"
+              : "importing MIDI and adding a word sing a vowel held over several notes whole on every one of them";
+}
+
+}  // namespace
+
+//: Which rests a MIDI import closes, as the settings have it.
+std::string Studio::rests_said() const {
     std::string words = settings_.close_word_rests ? ", and every rest in the middle of a word" : "";
-    say(W((settings_.close_rests ? "importing MIDI closes the rests between notes up to " +
+    return settings_.close_rests ? "importing MIDI closes the rests between notes up to " +
                                        beat_count(settings_.close_rests_beats) + " long" + words
-                                 : settings_.close_word_rests ? "importing MIDI closes every rest in the middle "
-                                                                "of a word, and keeps the others"
-                                                              : std::string("importing MIDI keeps every rest")) +
-          (kept ? "" : ", for this sitting only: the settings file could not be written")));
+           : settings_.close_word_rests ? "importing MIDI closes every rest in the middle of a word, and keeps the "
+                                          "others"
+                                        : "importing MIDI keeps every rest";
+}
+
+//: Settings of the program too: how a MIDI file comes in. What changed is
+//: said, the rests whether or not they did.
+void Studio::on_import_settings(wxCommandEvent &) {
+    ImportSettingsDialog dlg(this, settings_);
+    if (dlg.ShowModal() != wxID_OK) return;
+    Settings was = settings_;
+    dlg.apply(settings_);
+    bool kept = save_settings(settings_);
+    std::string said = rests_said();
+    if (settings_.remove_note_velocities != was.remove_note_velocities)
+        said += std::string(". ") + velocities_said(settings_.remove_note_velocities);
+    if (settings_.remove_volume_changes != was.remove_volume_changes)
+        said += std::string(". ") + volumes_said(settings_.remove_volume_changes);
+    if (settings_.plain_held_vowels != was.plain_held_vowels)
+        said += std::string(". ") + held_said(settings_.plain_held_vowels);
+    say(W(said + (kept ? "" : ", for this sitting only: the settings file could not be written")));
 }
 
 //: the longest rest a MIDI import closes, or 0 to keep them all
 double Studio::rests_to_close() const { return settings_.close_rests ? settings_.close_rests_beats : 0.0; }
 
-//: A setting of the program too: whether a MIDI import removes the notes'
-//: own velocities from the sung tracks.
+//: A setting of the program too, turned on or off by Ctrl+Shift+E: whether
+//: a MIDI import removes the notes' own velocities from the sung tracks.
 void Studio::on_remove_velocities(wxCommandEvent &) {
-    bool on = mi_remove_velocities_->IsChecked();
+    bool on = !settings_.remove_note_velocities;
     settings_.remove_note_velocities = on;
     bool kept = save_settings(settings_);
-    say(wxString(on ? "importing MIDI removes the note velocities from the sung tracks"
-                    : "importing MIDI keeps every note's velocity") +
-        (kept ? "" : ", for this sitting only: the settings file could not be written"));
+    say(wxString(velocities_said(on)) + (kept ? "" : ", for this sitting only: the settings file could not be written"));
 }
 
-//: A setting of the program too: whether a MIDI import removes the volume
-//: changes from the sung tracks' notes.
+//: A setting of the program too, turned on or off by Ctrl+Shift+L: whether
+//: a MIDI import removes the volume changes from the sung tracks' notes.
 void Studio::on_remove_volumes(wxCommandEvent &) {
-    bool on = mi_remove_volumes_->IsChecked();
+    bool on = !settings_.remove_volume_changes;
     settings_.remove_volume_changes = on;
     bool kept = save_settings(settings_);
-    say(wxString(on ? "importing MIDI removes the volume changes from the sung tracks, leaving the track's volume"
-                    : "importing MIDI keeps the volume changes on the sung tracks") +
-        (kept ? "" : ", for this sitting only: the settings file could not be written"));
+    say(wxString(volumes_said(on)) + (kept ? "" : ", for this sitting only: the settings file could not be written"));
 }
 
 //: A setting of the program too: whether the cursors follow the song as it plays.
@@ -774,17 +797,14 @@ void Studio::follow() {
     }
 }
 
-//: A setting of the program too: whether a vowel a MIDI import or Add word
-//: holds over several notes sings its first sound until the last of them.
+//: A setting of the program too, turned on or off by Ctrl+Shift+D: whether
+//: a vowel a MIDI import or Add word holds over several notes sings its
+//: first sound until the last of them.
 void Studio::on_plain_held(wxCommandEvent &) {
-    bool on = mi_plain_held_->IsChecked();
+    bool on = !settings_.plain_held_vowels;
     settings_.plain_held_vowels = on;
     bool kept = save_settings(settings_);
-    say(wxString(on ? "importing MIDI and adding a word sing a vowel held over several notes on its first sound "
-                      "until the last of them"
-                    : "importing MIDI and adding a word sing a vowel held over several notes whole on every one of "
-                      "them") +
-        (kept ? "" : ", for this sitting only: the settings file could not be written"));
+    say(wxString(held_said(on)) + (kept ? "" : ", for this sitting only: the settings file could not be written"));
 }
 
 //: A setting of the program too: whether the GM Soundbank moves the
@@ -993,7 +1013,8 @@ void Studio::on_keys(wxCommandEvent &) {
         "own, and choose the default soundbank",
         "Ctrl+Shift+A  append a MIDI file: its parts under the song's tracks, its tempo and time signature in "
         "place of the song's",
-        "Ctrl+Shift+I  whether importing MIDI closes the short rests between notes",
+        "Ctrl+Shift+I  the import settings: which rests importing MIDI closes, and what the sung tracks keep of "
+        "their velocities, volume changes and held vowels",
         "Ctrl+Shift+E  whether importing MIDI removes the note velocities from the sung tracks",
         "Ctrl+Shift+L  whether importing MIDI removes the volume changes from the sung tracks",
         "Ctrl+Shift+D  whether importing MIDI and adding a word sing a vowel held over several notes on its "

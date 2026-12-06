@@ -300,8 +300,13 @@ bits on CC 20 and 52, and the detune as RPN 1, the fine tuning. A song
 without them is the file VocalWriter wrote. A backing track is a file
 already, and is left out.
 
+**Import settings** (Settings > Import settings, Ctrl+Shift+I) gathers what
+decides how a MIDI file comes in: the short rests closed, below, and the
+velocities, volume changes and held vowels further on, each a box to tick,
+which keep their own keys, Ctrl+Shift+E, L and D, in the main window.
+
 **Short rests** between two notes can be closed as a MIDI file comes in
-(Settings > Close short rests when importing MIDI, Ctrl+Shift+I, off until it
+(Close short rests when importing MIDI in Import settings, off until it
 is turned on; `--close-rests BEATS` on the command line): a rest no longer
 than the length set there, a quarter of a beat to begin with, is taken out
 and the note before it held on, its bend and wheel stretched with it, so a
@@ -313,9 +318,9 @@ rests: it was made for VocalWriter already.
 
 **A vowel held over several notes**, as a MIDI file's lyrics leave a word
 sung on more than one note, or Add word lays one over more notes than it has
-syllables, can be sung on its first sound until the last of them (Settings >
-Sing a vowel held over several notes on its first sound when importing MIDI
-or adding a word, Ctrl+Shift+D, off until it is turned on): "day" over three
+syllables, can be sung on its first sound until the last of them (Sing a
+vowel held over several notes on its first sound in Import settings, on
+import and in Add word, Ctrl+Shift+D, off until it is turned on): "day" over three
 notes is d EH, EH, EY rather than d EY, EY, EY, and in the same way AY, AW
 and AR are held on AA, OY and OR on O, IR on IY, UR on UH and XR on EH. YU
 goes the other way, its y sung once: "few" over three notes is f YU, UW, UW
@@ -348,12 +353,12 @@ place in the bank; it is renumbered as it opens, and saved as version 3.
 
 **Velocities** come in on every note of a MIDI file, sung or played, as
 VocalWriter took them in: the one most of a track's notes have is the
-track's, and a note keeps its own where it differs. Settings > Remove note
-velocities from sung tracks when importing MIDI (Ctrl+Shift+E, off until it
-is turned on; `--remove-velocities` on the command line) leaves the sung
-tracks with the track's alone. A VocalWriter song keeps them all. In the
-same way Settings > Remove volume changes from sung tracks when importing
-MIDI (Ctrl+Shift+L, off until it is turned on; `--remove-volumes` on the
+track's, and a note keeps its own where it differs. Remove note velocities
+from sung tracks in Import settings (Ctrl+Shift+E, off until it is turned
+on; `--remove-velocities` on the command line) leaves the sung tracks with
+the track's alone. A VocalWriter song keeps them all. In the same way Remove
+volume changes from sung tracks in Import settings (Ctrl+Shift+L, off until
+it is turned on; `--remove-volumes` on the
 command line) leaves the sung tracks the track's volume without the changes
 on their notes, for a file that swells and fades its melody on every phrase
 as an instrument would. A track's velocity changed in its settings takes
@@ -624,7 +629,7 @@ Ctrl and Option for Alt, and Option+H to hear a note.
 | Ctrl+O / Ctrl+S | open and save a project |
 | Ctrl+I | import a MIDI file or a VocalWriter song |
 | Ctrl+Shift+A | append a MIDI file under the song's tracks |
-| Ctrl+Shift+I | whether importing MIDI closes the short rests between notes |
+| Ctrl+Shift+I | the import settings: the rests closed, and what the sung tracks keep of their velocities, volume changes and held vowels |
 | Ctrl+Shift+E | whether importing MIDI removes the note velocities from the sung tracks |
 | Ctrl+Shift+L | whether importing MIDI removes the volume changes from the sung tracks |
 | Ctrl+Shift+D | whether importing MIDI and adding a word sing a vowel held over several notes on its first sound |

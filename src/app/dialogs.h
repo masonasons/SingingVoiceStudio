@@ -264,16 +264,17 @@ private:
     std::vector<wxSizer *> groups_;
 };
 
-//: Whether a MIDI import closes the short rests between notes, and up to how long.
-class CloseRestsDialog : public wxDialog {
+//: How a MIDI file comes in: whether the import closes the short rests
+//: between notes, and up to how long, and what the sung tracks keep of
+//: their velocities, volume changes and held vowels.
+class ImportSettingsDialog : public wxDialog {
 public:
-    CloseRestsDialog(wxWindow *parent, bool on, double beats, bool in_words);
-    bool on() const { return on_->GetValue(); }
-    double beats() const;
-    bool in_words() const { return words_->GetValue(); }
+    ImportSettingsDialog(wxWindow *parent, const Settings &settings);
+    //: the import settings as the dialog leaves them, into `settings`
+    void apply(Settings &settings) const;
 
 private:
-    wxCheckBox *on_, *words_;
+    wxCheckBox *on_, *words_, *velocities_, *volumes_, *held_;
     wxTextCtrl *beats_;
     double was_;
 };
