@@ -368,7 +368,7 @@ wxMenu *Studio::note_menu() {
                  "A change from here on, taking no time: a tempo or time signature change applies to the entire song");
     note->Append(ID_EDIT, K("&Edit note...\tCtrl+E"), "Edit the selected note");
     note->Append(ID_NOTE_TO_REST, K("Convert note to rest\tCtrl+L"),
-                 "Make the note the cursor is on a rest, as long and at the same pitch");
+                 "Make the note the cursor is on, or every selected note, a rest, as long and at the same pitch");
     note->AppendSeparator();
     // No tab, so no global accelerator: Ctrl+C belongs to whatever text field
     // has the focus. The notes list handles these keys itself.
@@ -957,7 +957,8 @@ void Studio::on_keys(wxCommandEvent &) {
         "which applies to the entire song whichever track it is on",
         "Ctrl+G  go to a bar",
         "Ctrl+E  edit note",
-        "Ctrl+L  make the note the cursor is on a rest, as long and at the same pitch",
+        "Ctrl+L  make the note the cursor is on a rest, as long and at the same pitch, or every selected note "
+        "when there are several",
         "Application key or Shift+F10  the Track menu on a track, the Note menu on a note",
         "Ctrl+D or Delete  remove note",
         "Ctrl+C, Ctrl+X, Ctrl+V  copy, cut and paste notes",
@@ -2211,12 +2212,41 @@ void Studio::on_add_rest(wxCommandEvent &) {
     });
 }
 
-//: The note the cursor is on, and no other, made a rest as long and at the
-//: same pitch. Its word, bend and wheel go; the controls it carries stay, as
-//: they hold for the notes after it.
+//: The note the cursor is on made a rest as long and at the same pitch, or
+//: with several selected every one of them, as Delete takes them all. Its
+//: word, bend and wheel go; the controls it carries stay, as they hold for
+//: the notes after it.
 void Studio::on_note_to_rest(wxCommandEvent &) {
     if (!takes_notes()) return;
     undoable("convert note to rest", [&] {
+        auto to_rest = [](Note &n) {
+            Note rest({kRest}, n.pitch, n.beats);
+            rest.controls = n.controls;
+            n = rest;
+        };
+        std::vector<int> rows = selected();
+        if (rows.size() > 1) {
+            // a controller, a rest and a chord's note but the last are passed over
+            std::vector<int> made;
+            for (int k : rows) {
+                Note &n = notes()[size_t(k)];
+                if (n.controller || n.is_rest() || n.beats <= 0) continue;
+                to_rest(n);
+                made.push_back(k);
+            }
+            if (made.empty()) {
+                say("none of the selected notes can be a rest: each is a rest already, a controller or a chord's "
+                    "note that takes no time");
+                return;
+            }
+            touch();
+            sync(rows[0]);
+            select_only(rows);
+            size_t left = rows.size() - made.size();
+            say(W(plural(made.size(), "note") + (made.size() == 1 ? " now a rest" : " now rests") +
+                  (left ? ", " + std::to_string(left) + " of the selected left as they were" : std::string())));
+            return;
+        }
         int i = list_->FocusedRow();
         if (i < 0 || i >= int(notes().size())) i = selection();
         if (i < 0) {
@@ -2237,12 +2267,10 @@ void Studio::on_note_to_rest(wxCommandEvent &) {
             say("a chord's note takes no time of its own, so it cannot be a rest");
             return;
         }
-        Note rest({kRest}, n.pitch, n.beats);
-        rest.controls = n.controls;
-        n = rest;
+        to_rest(n);
         touch();
         sync(i);
-        say(W("now a rest of " + beat_count(rest.beats)));
+        say(W("now a rest of " + beat_count(n.beats)));
     });
 }
 

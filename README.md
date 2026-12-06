@@ -605,7 +605,7 @@ Ctrl and Option for Alt, and Option+H to hear a note.
 | Ctrl+Shift+R | a rest to the end of the bar |
 | Ctrl+Shift+C | add a controller: a tempo or time signature change for the entire song |
 | Ctrl+E, or Enter on a note | edit it, including its pitch bend |
-| Ctrl+L | make the note the cursor is on a rest, as long and at the same pitch |
+| Ctrl+L | make the note the cursor is on a rest, as long and at the same pitch, or every selected note when there are several |
 | Application key or Shift+F10 | the Track menu on a track, the Note menu on a note, as a context menu |
 | Ctrl+D, or Delete | remove it |
 | Alt+Up / Alt+Down | transpose a semitone |
