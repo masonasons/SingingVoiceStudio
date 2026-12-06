@@ -1331,7 +1331,8 @@ SoundbankDialog::SoundbankDialog(wxWindow *parent, const std::vector<SoundFontFi
         default_ = i > 0 && size_t(i) <= fonts_.size() ? fonts_[size_t(i - 1)].path : std::string();
     });
     labelled(this, outer, "&Default soundbank", bank_, 0,
-             "plays the parts of an imported MIDI file or VocalWriter song that are not sung");
+             "plays the parts of an imported MIDI file that are not sung; a VocalWriter song's instruments are "
+             "always played by the GM Soundbank");
     outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
     fill(fonts_.empty() ? -1 : 0);
     SetSizerAndFit(outer);

@@ -119,19 +119,14 @@ Reverb parse_reverb(const std::string &text) {
 
 //: A project, a VocalWriter song, a MIDI file or a sound file, the MIDI
 //: imported and the sound file put on a backing track exactly as the window
-//: does it. `slot`: the SoundFont that plays the parts not sung,
-//: or -1 for the GM Soundbank (soundbank_slot).
+//: does it. `slot`: the SoundFont that plays a MIDI file's parts not sung,
+//: or -1 for the GM Soundbank (soundbank_slot); a VocalWriter song's
+//: instruments are the GM Soundbank's whatever it is.
 Song open_song(const std::string &path, double close_rests, bool sing_all, bool remove_velocities,
                bool remove_volumes, bool plain_held, bool close_word_rests, int slot) {
     if (is_vocalwriter_song(path)) {
         VwSongImport got = import_vocalwriter_song(path, vocalwriter_program_voices());
         for (const std::string &n : got.notes) say(n);
-        if (slot >= 0)
-            for (Track &t : got.song.tracks) {
-                std::optional<int> was = t.voice_id;
-                play_on_soundfont(t.voice_id, t.notes, slot);
-                if (t.voice_id != was) t.voice_name.reset();
-            }
         return got.song;
     }
     if (is_audio_file(path)) {
@@ -394,7 +389,7 @@ int run_cli(const CliArgs &args) {
 
     // the default soundbank, if it can play here
     int slot = settings.default_soundbank.empty() ? -1 : soundfont_slot(settings.default_soundbank);
-    if (!settings.default_soundbank.empty() && (is_midi_file(args.file) || is_vocalwriter_song(args.file))) {
+    if (!settings.default_soundbank.empty() && is_midi_file(args.file)) {
         std::string why = "it is not loaded";
         Family *f = slot >= 0 ? Registry::get().family_of(soundfont_base(slot)) : nullptr;
         if (!f || !f->available(&why)) {

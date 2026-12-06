@@ -873,7 +873,8 @@ void Studio::on_soundbanks(wxCommandEvent &) {
     bool kept = save_settings(settings_);
     set_soundfonts(fonts);
     mixer_ = std::make_shared<Mixer>();
-    std::string said = plural(fonts.size(), "SoundFont") + " loaded; imported parts that are not sung are played by " +
+    std::string said = plural(fonts.size(), "SoundFont") +
+                       " loaded; the parts of an imported MIDI file that are not sung are played by " +
                        (bank.empty() ? std::string("the GM Soundbank") : strip_extension(base_name(bank)));
     if (!kept) said += ", for this sitting only: the settings file could not be written";
     say(W(said));
@@ -883,8 +884,9 @@ void Studio::on_soundbanks(wxCommandEvent &) {
                                            [this](std::vector<std::string> lines) { status_lines_ = lines; });
 }
 
-//: The SoundFont that plays the parts an import does not sing, by its slot,
-//: or -1 for the GM Soundbank: the default soundbank, if it can play here.
+//: The SoundFont that plays the parts a MIDI import does not sing, by its
+//: slot, or -1 for the GM Soundbank: the default soundbank, if it can play
+//: here. A VocalWriter song's instruments are the GM Soundbank's.
 int Studio::soundbank_slot() {
     if (settings_.default_soundbank.empty()) return -1;
     int slot = soundfont_slot(settings_.default_soundbank);
@@ -982,9 +984,10 @@ void Studio::on_keys(wxCommandEvent &) {
         "Ctrl+Shift+N  start an empty song",
         "Ctrl+O open a project, Ctrl+S save it",
         "Ctrl+,  song settings: tempo, time signature, consonants, reverb, voice controls",
-        "Ctrl+I  import a MIDI file or a VocalWriter song. The parts without words are played by "
+        "Ctrl+I  import a MIDI file or a VocalWriter song. A MIDI file's parts without words are played by "
         "the default soundbank: the GM Soundbank, VocalWriter's own instruments, as VocalWriter played them, "
-        "unless a SoundFont is chosen in the Soundbank manager",
+        "unless a SoundFont is chosen in the Soundbank manager. A VocalWriter song's instruments are always "
+        "played by the GM Soundbank",
         "Ctrl+Shift+K  the Soundbank manager: load SoundFonts, whose instruments then play as engines of their "
         "own, and choose the default soundbank",
         "Ctrl+Shift+A  append a MIDI file: its parts under the song's tracks, its tempo and time signature in "
@@ -3453,14 +3456,8 @@ void Studio::import_vocalwriter(const std::string &path) {
         cannot_load(path, e.what());
         return;
     }
-    // its instruments on the default soundbank
-    int slot = soundbank_slot();
-    if (slot >= 0)
-        for (Track &t : got.song.tracks) {
-            std::optional<int> was = t.voice_id;
-            play_on_soundfont(t.voice_id, t.notes, slot);
-            if (t.voice_id != was) t.voice_name.reset();
-        }
+    // its instruments on the GM Soundbank, as VocalWriter played them,
+    // whatever the default soundbank is
     Clock clock = got.song.clock();
     take(got.song, "");
     import_name_ = base_name(strip_extension(path));

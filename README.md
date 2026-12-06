@@ -184,8 +184,8 @@ MIDI file's CC 7 by CC 11 comes in, is taken the same way: a track at 50% is
 12 dB down, where for the other engines it is 6 dB.
 
 The Soundbank manager's last box, Default soundbank, says what plays the parts
-of a MIDI file or a VocalWriter song that are not sung when it is imported: GM
-Soundbank (built-in), or one of the SoundFonts, which then plays each part
+of a MIDI file that are not sung when it is imported: GM Soundbank
+(built-in), or one of the SoundFonts, which then plays each part
 with its preset in bank 0 of the part's program, failing that the same program
 in another bank, and the drums with its kit at program 0 in bank 128, failing
 that any kit; a part it has nothing for stays on the GM Soundbank. The octave
@@ -199,9 +199,10 @@ voices first plays.
 command line. Each vocal track comes in as a part with everything VocalWriter
 sang it with: the syllables, phonemes and lyrics, the velocities, the
 controls above, the pitch bends and a voice change wherever the track has
-one. Each instrument track comes in played by the default soundbank, with its
-notes, velocities, program changes and controls, the drum track on the drum
-kit. The song's tempo changes come in on a Tempo track at the top, as a MIDI
+one. Each instrument track comes in played by the GM Soundbank, as
+VocalWriter played it, whatever the default soundbank is, with its notes,
+velocities, program changes and controls, the drum track on the drum kit.
+The song's tempo changes come in on a Tempo track at the top, as a MIDI
 file's do, with its reverb and its end (File > Song settings, Song end).
 The karaoke track is left out. With VocalWriter's own sequencer turned on
 (above), a song opened this way and exported to WAV is, sample for sample,
