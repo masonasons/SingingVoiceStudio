@@ -226,9 +226,23 @@ with, ticks or unticks all the others, so a few are chosen by unticking it and
 ticking those. A type 0 file, every part on one track of the file, has its
 lyrics on that track rather than on a part, so when more than one of the
 parts chosen could sing them Import then asks which one does, in a box that
-starts on the first; one of them sings them unasked. On the command line the same,
-the likeliest taken, and a file without words played throughout;
-`--sing-all` sings every part. Each track takes its volume from the
+starts on the first; one of them sings them unasked. A song may share its
+lyrics among several parts, a verse each or a line each: when a tenth of the
+syllables or more, and no fewer than eight, fall outside the notes of the
+part chosen, Import says how many and asks which part sings the rest, the
+parts in the same order with those already singing left out, each with how
+many of the syllables left fall on its notes, in a box that starts on the
+first; it asks again until little is left over or None is chosen. A syllable is then sung by every part
+chosen with a note starting on it, so two parts singing the same words both
+sing them, else by the first holding a note through it, else by the part
+singing the syllables nearest it; a word or two sung where the melody rests
+asks nothing. Yamaha's XF files keep their lyrics in a chunk of their own
+after the track, which is read too, and name the melody's channels: those
+of the parts chosen sing the lyrics without the first question, and only
+what is left outside their notes is asked about. On the command line the same, the likeliest taken, and
+another while the part with notes for half of what is left over is there to
+take it, and a file without words played throughout; `--sing-all` sings
+every part. Each track takes its volume from the
 file, CC 7 by CC 11 with both at 127 being 100%, at its loudest, with
 VocalWriter's volume control against that where it changes, and its pan,
 CC 10, from the one at its first note, each change after that a controller

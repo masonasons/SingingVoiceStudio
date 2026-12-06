@@ -17,7 +17,7 @@ namespace svs {
 
 namespace {
 
-const int kMetaText = 0x01, kMetaTrackName = 0x03, kMetaLyric = 0x05, kMetaTempo = 0x51,
+const int kMetaText = 0x01, kMetaTrackName = 0x03, kMetaLyric = 0x05, kMetaCue = 0x07, kMetaTempo = 0x51,
           kMetaTimeSig = 0x58;
 
 // MIDI text is bytes in whatever the writer liked; VocalWriter wrote Mac
@@ -61,6 +61,7 @@ struct RawTrack {
     std::string name;
     MidiTrack channel[16];              // each channel's notes and controls
     std::vector<std::pair<long, std::string>> texts, lyrics;
+    std::vector<std::string> cues;
     std::vector<std::pair<long, long>> tempos;
     std::vector<MidiTrack::TimeSig> time_sigs;
 };
@@ -112,6 +113,8 @@ RawTrack read_track(const unsigned char *b, size_t n) {
                 trk.texts.push_back({tick, text_of(d, size_t(len))});
             } else if (type == kMetaLyric) {
                 trk.lyrics.push_back({tick, text_of(d, size_t(len))});
+            } else if (type == kMetaCue) {
+                trk.cues.push_back(text_of(d, size_t(len)));
             } else if (type == kMetaTempo && len == 3) {
                 trk.tempos.push_back({tick, long(d[0]) << 16 | long(d[1]) << 8 | d[2]});
             } else if (type == kMetaTimeSig && len >= 2) {
@@ -349,8 +352,10 @@ long bend_arrives(const std::vector<std::pair<long, int>> &bends, long from, lon
 //: The words onto the notes. VocalWriter's own exports write a note's word
 //: as a Text event and its phonemes as a Lyric event, both on the note;
 //: everyone else writes the sung syllable as a Lyric event, near enough.
+//: `only`: the syllables these notes sing, by their ticks, when the lyrics
+//: are shared among several channels (share_lyrics); all of them if null.
 void put_words(std::vector<MidiNote> &notes, const std::vector<std::pair<long, int>> &bends, const RawTrack &trk,
-               double div) {
+               double div, const std::set<long> *only = nullptr) {
     std::map<long, std::string> text_at, lyric_at;
     for (const auto &e : trk.texts) text_at[e.first] = e.second;
     for (const auto &e : trk.lyrics) lyric_at[e.first] += e.second;
@@ -379,6 +384,10 @@ void put_words(std::vector<MidiNote> &notes, const std::vector<std::pair<long, i
     for (const auto &e : trk.lyrics)
         if (!spoken.count(e.first) && !cue(e)) rest.push_back(e);
     auto syls = syllables(rest);
+    if (only)
+        syls.erase(std::remove_if(syls.begin(), syls.end(),
+                                  [only](const std::pair<long, std::string> &s) { return !only->count(s.first); }),
+                   syls.end());
     int exact;
     std::vector<int> at = pair_up(notes, syls, div, &exact);
     // A syllable of its own left without a note is given one where it is
@@ -487,9 +496,133 @@ int lyric_channel(const RawTrack &trk, const std::vector<int> &used, double div)
     return pick->ch;
 }
 
+//: A track's lyrics shared among `singers`, in the order chosen: a syllable
+//: goes to every singer with a note starting on it (pair_up), else to the
+//: first holding a note through it, else, outside their notes, to the
+//: singer of the nearest syllable.
+struct SharedLyrics {
+    //: the syllables each singer sings, by their ticks
+    std::vector<std::set<long>> ticks;
+    //: the syllables counted, those of the song (not the title before its
+    //: first note) that are syllables of their own, and how many of them
+    //: are outside the singers' notes
+    int syllables = 0, outside = 0;
+    //: of those outside, how many each of `others` has a note starting on,
+    //: and those of `others` with any, the likeliest to sing them first
+    std::map<int, int> taken;
+    std::vector<int> likeliest;
+};
+
+SharedLyrics share_lyrics(const RawTrack &trk, const std::vector<int> &singers, const std::vector<int> &others,
+                          double div) {
+    auto syls = syllables(trk.lyrics);
+    // where a channel has a note for each syllable: 2 starting on it, 1
+    // held through it, 0 none
+    auto notes_for = [&](int ch) {
+        const std::vector<MidiNote> &notes = trk.channel[ch].notes;
+        int exact;
+        std::vector<int> at = pair_up(notes, syls, div, &exact);
+        std::vector<int> out(syls.size(), 0);
+        for (size_t s = 0; s < syls.size(); ++s) {
+            if (at[s] >= 0) {
+                out[s] = 2;
+                continue;
+            }
+            long t = syls[s].first;
+            for (const MidiNote &n : notes)
+                if (n.tick < t && n.tick + n.duration > t) out[s] = 1;
+        }
+        return out;
+    };
+    SharedLyrics out;
+    out.ticks.resize(singers.size());
+    if (singers.empty()) return out;
+    std::vector<std::vector<int>> by;
+    for (int ch : singers) by.push_back(notes_for(ch));
+    std::map<int, std::vector<int>> theirs;
+    for (int ch : others)
+        if (std::find(singers.begin(), singers.end(), ch) == singers.end()) {
+            theirs[ch] = notes_for(ch);
+            out.taken[ch] = 0;
+        }
+    // the song starts at the first note of any part but the drums
+    long first = -1;
+    for (int ch = 0; ch < 16; ++ch)
+        if (ch != kDrumChannel && !trk.channel[ch].notes.empty())
+            first = first < 0 ? trk.channel[ch].notes.front().tick : std::min(first, trk.channel[ch].notes.front().tick);
+    std::vector<int> owner(syls.size(), -1);
+    std::vector<size_t> left;
+    for (size_t s = 0; s < syls.size(); ++s) {
+        for (size_t k = 0; k < singers.size(); ++k)
+            if (by[k][s] == 2) {
+                out.ticks[k].insert(syls[s].first);
+                if (owner[s] < 0) owner[s] = int(k);
+            }
+        for (size_t k = 0; k < singers.size() && owner[s] < 0; ++k)
+            if (by[k][s] == 1) {
+                out.ticks[k].insert(syls[s].first);
+                owner[s] = int(k);
+            }
+        bool continues = s > 0 && syls[s - 1].second.back() == '-';
+        bool counted = syls[s].first >= first && own_syllable(syls[s].second, continues);
+        out.syllables += counted;
+        if (owner[s] >= 0) continue;
+        left.push_back(s);
+        if (!counted) continue;
+        ++out.outside;
+        for (const auto &c : theirs) out.taken[c.first] += c.second[s] == 2;
+    }
+    for (size_t s : left) {
+        // to the singer of the nearest syllable that has one
+        long best = -1;
+        int k = 0;
+        for (size_t o = 0; o < syls.size(); ++o) {
+            if (owner[o] < 0) continue;
+            long d = std::labs(syls[o].first - syls[s].first);
+            if (best < 0 || d < best) {
+                best = d;
+                k = owner[o];
+            }
+        }
+        out.ticks[size_t(k)].insert(syls[s].first);
+    }
+    // the likeliest first: how many each takes, by the share of its onsets
+    // that take one, so a part that sings beats an accompaniment playing
+    // through it
+    std::map<int, double> score;
+    for (const auto &c : out.taken) {
+        if (!c.second) continue;
+        std::set<long> onsets;
+        for (const MidiNote &n : trk.channel[c.first].notes) onsets.insert(n.tick);
+        score[c.first] = double(c.second) * c.second / double(onsets.size());
+        out.likeliest.push_back(c.first);
+    }
+    std::stable_sort(out.likeliest.begin(), out.likeliest.end(), [&](int a, int b) { return score[a] > score[b]; });
+    return out;
+}
+
+//: The channels named in an XF file's lyrics header, "$Lyrc:1,2:0:L1", as
+//: the melody, counted from 0.
+std::vector<int> xf_melody(const std::vector<std::string> &cues) {
+    std::vector<int> out;
+    for (const std::string &c : cues) {
+        if (c.rfind("$Lyrc:", 0) != 0) continue;
+        std::string list = c.substr(6, c.find(':', 6) == std::string::npos ? std::string::npos : c.find(':', 6) - 6);
+        for (size_t p = 0; p < list.size();) {
+            size_t q = std::min(list.find(',', p), list.size());
+            int ch = std::atoi(list.substr(p, q - p).c_str());
+            if (ch >= 1 && ch <= 16) out.push_back(ch - 1);
+            p = q + 1;
+        }
+    }
+    return out;
+}
+
 }  // namespace
 
-MidiFile read_midi(const std::string &path, int lyrics_on) {
+bool LyricSpread::more() const { return outside >= kFewSyllables && outside * 10 >= syllables; }
+
+MidiFile read_midi(const std::string &path, const std::vector<int> &lyrics_on) {
     std::vector<unsigned char> b;
     if (!read_file(path, &b)) throw std::runtime_error("cannot read the file");
     if (b.size() < 14 || std::string(b.begin(), b.begin() + 4) != "MThd")
@@ -501,15 +634,38 @@ MidiFile read_midi(const std::string &path, int lyrics_on) {
     mf.division = b[12] << 8 | b[13];
     double div = mf.division ? mf.division : 480;
     size_t pos = 8 + hlen;
-    // the programs and volumes set on a track that plays nothing on the channel
-    MidiTrack setup[16];
+    std::vector<RawTrack> raw;
     for (int k = 0; k < ntracks; ++k) {
         if (pos + 8 > b.size() || std::string(b.begin() + pos, b.begin() + pos + 4) != "MTrk")
             throw std::runtime_error("a track is missing or damaged");
         uint32_t len = be32(&b[pos + 4]);
         if (pos + 8 + len > b.size()) throw std::runtime_error("a track runs past the end of the file");
-        RawTrack trk = read_track(&b[pos + 8], len);
+        raw.push_back(read_track(&b[pos + 8], len));
         pos += 8 + len;
+    }
+    // Yamaha's XF files keep their lyrics in a chunk of their own after the
+    // track, XFKM, which goes before any in the track itself; it names the
+    // melody's channels in its header.
+    std::vector<int> melody;
+    for (; pos + 8 <= b.size();) {
+        uint32_t len = be32(&b[pos + 4]);
+        if (pos + 8 + len > b.size()) break;
+        if (std::string(b.begin() + pos, b.begin() + pos + 4) == "XFKM") {
+            RawTrack km = read_track(&b[pos + 8], len);
+            melody = xf_melody(km.cues);
+            for (RawTrack &trk : raw) {
+                bool notes = false;
+                for (const MidiTrack &c : trk.channel) notes = notes || !c.notes.empty();
+                if (!notes || km.lyrics.empty()) continue;
+                trk.lyrics = km.lyrics;
+                break;
+            }
+        }
+        pos += 8 + len;
+    }
+    // the programs and volumes set on a track that plays nothing on the channel
+    MidiTrack setup[16];
+    for (RawTrack &trk : raw) {
         std::vector<int> used;
         for (int ch = 0; ch < 16; ++ch) {
             const MidiTrack &c = trk.channel[ch];
@@ -543,25 +699,58 @@ MidiFile read_midi(const std::string &path, int lyrics_on) {
         }
         mf.tracks.push_back(meta);
         int sung = trk.lyrics.empty() && trk.texts.empty() ? -1 : lyric_channel(trk, used, div);
-        // A type 0 file's lyrics go where the caller says, once it has been
-        // asked which of the channels sings them.
+        for (int ch : melody)
+            if (sung >= 0 && ch != kDrumChannel && !trk.channel[ch].notes.empty()) {
+                sung = ch;
+                break;
+            }
+        std::vector<int> lyric_channels;
+        for (int ch : used)
+            if (ch != kDrumChannel) lyric_channels.push_back(ch);
+        // The lyrics go to the channels the caller names, once it has asked
+        // which sing them; else to the likeliest, an XF file's melody first,
+        // and to one more while much is left outside their notes and one has
+        // notes for half of what is left.
+        std::vector<int> singers;
+        for (int ch : lyrics_on)
+            if (std::find(lyric_channels.begin(), lyric_channels.end(), ch) != lyric_channels.end() &&
+                std::find(singers.begin(), singers.end(), ch) == singers.end())
+                singers.push_back(ch);
+        SharedLyrics shared;
+        if (sung >= 0 && singers.empty()) {
+            singers = {sung};
+            for (int ch : melody)
+                if (ch != sung && std::find(lyric_channels.begin(), lyric_channels.end(), ch) != lyric_channels.end())
+                    singers.push_back(ch);
+            for (;;) {
+                shared = share_lyrics(trk, singers, lyric_channels, div);
+                LyricSpread spread{shared.syllables, shared.outside, shared.taken, shared.likeliest};
+                if (!spread.more() || spread.likeliest.empty() ||
+                    shared.taken[spread.likeliest[0]] * 2 < shared.outside)
+                    break;
+                singers.push_back(spread.likeliest[0]);
+            }
+        } else if (sung >= 0) {
+            shared = share_lyrics(trk, singers, lyric_channels, div);
+        }
+        // A type 0 file's lyrics could be sung on any of its channels, which
+        // the caller asks about.
         bool words = std::any_of(trk.lyrics.begin(), trk.lyrics.end(),
                                  [](const std::pair<long, std::string> &l) { return has_letters(l.second); });
-        if (mf.format == 0 && words && mf.lyric_channels.empty()) {
-            for (int ch : used)
-                if (ch != kDrumChannel) mf.lyric_channels.push_back(ch);
-            if (mf.lyric_channels.size() < 2) {
-                mf.lyric_channels.clear();
-            } else {
-                mf.likely_lyric_channel = sung;
-                if (std::find(mf.lyric_channels.begin(), mf.lyric_channels.end(), lyrics_on) != mf.lyric_channels.end())
-                    sung = lyrics_on;
-            }
+        if (mf.format == 0 && words && mf.lyric_channels.empty() && lyric_channels.size() >= 2) {
+            mf.lyric_channels = lyric_channels;
+            mf.likely_lyric_channel = sung;
+            mf.lyric_singers = singers;
+            for (int ch : melody)
+                if (std::find(lyric_channels.begin(), lyric_channels.end(), ch) != lyric_channels.end())
+                    mf.lyric_melody.push_back(ch);
+            mf.lyrics = {shared.syllables, shared.outside, shared.taken, shared.likeliest};
         }
         for (int ch : used) {
             MidiTrack t = trk.channel[ch];
             t.name.clear();
-            if (ch == sung) put_words(t.notes, t.bends, trk, div);
+            auto k = std::find(singers.begin(), singers.end(), ch);
+            if (k != singers.end()) put_words(t.notes, t.bends, trk, div, &shared.ticks[size_t(k - singers.begin())]);
             mf.tracks.push_back(t);
         }
     }

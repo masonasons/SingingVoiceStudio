@@ -307,6 +307,19 @@ private:
     wxChoice *choice_;
 };
 
+//: Which track sings the lyrics a type 0 MIDI file leaves outside the notes
+//: of the tracks chosen to sing them so far, as `about` says: one of
+//: `parts`, chosen in a box that starts on the first. None, in place of
+//: Cancel, leaves them with the tracks already chosen.
+class LyricRestDialog : public wxDialog {
+public:
+    LyricRestDialog(wxWindow *parent, const wxString &about, const wxArrayString &parts);
+    int chosen() const { return choice_->GetSelection(); }
+
+private:
+    wxChoice *choice_;
+};
+
 //: Which of `parts` are sung in a MIDI file that has no lyrics, each ticked
 //: or unticked with Space, none to begin with; the others are played by the
 //: default soundbank.

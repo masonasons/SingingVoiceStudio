@@ -140,7 +140,7 @@ Song open_song(const std::string &path, double close_rests, bool sing_all, bool 
     ProgramNames program_names;
     if (slot >= 0)
         program_names = [slot](int program, bool drums) { return soundfont_program_name(program, drums, slot); };
-    std::vector<MidiPart> parts = midi_parts(path, -1, program_names);
+    std::vector<MidiPart> parts = midi_parts(path, {}, program_names);
     for (const auto &p : parts) names.push_back(p.name);
     if (names.empty()) throw std::runtime_error(base_name(path) + " has no notes in it");
     // the parts without words played by the default soundbank, if it can play
@@ -148,7 +148,7 @@ Song open_song(const std::string &path, double close_rests, bool sing_all, bool 
     Family *gm = Registry::get().family_of(kGmBase);
     if (!sing_all && (slot >= 0 || (gm && gm->available(&why)))) played = parts_to_play(parts);
     else if (!sing_all) say("every part is sung: the GM Soundbank cannot play here (" + why + ")");
-    Imported got = import_midi(path, names, close_rests, played, remove_velocities, -1, vocalwriter_program_voices(),
+    Imported got = import_midi(path, names, close_rests, played, remove_velocities, {}, vocalwriter_program_voices(),
                                close_word_rests, remove_volumes, program_names);
     if (slot >= 0)
         for (ImportedPart &p : got.parts)

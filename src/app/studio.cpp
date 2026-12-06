@@ -3286,7 +3286,7 @@ void Studio::take_midi(const std::string &path, bool append) {
         program_names = [slot](int program, bool drums) { return soundfont_program_name(program, drums, slot); };
     std::vector<MidiPart> parts;
     try {
-        parts = midi_parts(path, -1, program_names);
+        parts = midi_parts(path, {}, program_names);
     } catch (const std::exception &e) {
         cannot_load(path, e.what());
         return;
@@ -3327,23 +3327,74 @@ void Studio::take_midi(const std::string &path, bool append) {
     }
     // Then which of the parts chosen sings the lyrics, the first to begin
     // with; one sings them unasked, and with none every part is played.
-    int lyrics_on = -1;
+    std::vector<int> lyrics_on;
+    std::vector<std::string> singers;
     if (ask_lyrics) {
         wxArrayString labels;
         std::vector<int> channels;
+        std::map<int, const MidiPart *> by_channel;
         for (const MidiPart &p : parts) {
             if (std::find(choice.channels.begin(), choice.channels.end(), p.channel) == choice.channels.end()) continue;
             channels.push_back(p.channel);
             labels.Add(W(described(p)));
+            by_channel[p.channel] = &p;
         }
+        // the parts that sing, in order, as a sentence
+        auto joined = [&by_channel](const std::vector<int> &chs) {
+            std::string out;
+            for (size_t k = 0; k < chs.size(); ++k)
+                out += (k == 0 ? "" : k + 1 == chs.size() ? " and " : ", ") + by_channel[chs[k]]->name;
+            return out;
+        };
         if (channels.size() > 1) {
-            LyricTrackDialog ask(this, labels);
-            if (ask.ShowModal() != wxID_OK || ask.chosen() < 0) return;
-            lyrics_on = channels[size_t(ask.chosen())];
+            // An XF file names the channels of its melody: those of the parts
+            // chosen sing the lyrics unasked.
+            for (int ch : choice.melody)
+                if (by_channel.count(ch)) lyrics_on.push_back(ch);
+            if (!lyrics_on.empty()) {
+                say(W("the lyrics are sung by " + joined(lyrics_on) + ", as the file names its melody"));
+            } else {
+                LyricTrackDialog ask(this, labels);
+                if (ask.ShowModal() != wxID_OK || ask.chosen() < 0) return;
+                lyrics_on = {channels[size_t(ask.chosen())]};
+            }
+            // While much of the lyrics falls outside the notes of the parts
+            // singing them, another part seems to sing the rest, a verse or
+            // a line of its own: which is asked, in the file's order with the
+            // parts already singing left out, until little is left over or
+            // none is chosen.
+            for (;;) {
+                LyricSpread spread;
+                try {
+                    spread = lyric_spread(path, lyrics_on);
+                } catch (const std::exception &) {
+                    break;
+                }
+                std::vector<int> more;
+                wxArrayString offered;
+                for (int ch : channels) {
+                    if (std::find(lyrics_on.begin(), lyrics_on.end(), ch) != lyrics_on.end()) continue;
+                    more.push_back(ch);
+                    offered.Add(W(described(*by_channel[ch]) + ", " + std::to_string(spread.taken[ch]) +
+                                  " of the syllables left on its notes"));
+                }
+                // asked only while much is left and a part has a note for some of it
+                if (!spread.more() || spread.likeliest.empty() || more.empty()) break;
+                LyricRestDialog rest(this,
+                                     W(std::to_string(spread.outside) + " of the " + std::to_string(spread.syllables) +
+                                       " syllables of the lyrics fall outside the notes of " + joined(lyrics_on) +
+                                       ", so it looks as if more than one track sings them. Which track sings the "
+                                       "rest? None leaves them with " +
+                                       (lyrics_on.size() == 1 ? "that track." : "those tracks.")),
+                                     offered);
+                if (rest.ShowModal() != wxID_OK || rest.chosen() < 0) break;
+                lyrics_on.push_back(more[size_t(rest.chosen())]);
+            }
         } else if (channels.size() == 1) {
-            lyrics_on = channels[0];
+            lyrics_on = {channels[0]};
         }
-        // the same parts, the words now on the one that sings them
+        for (int ch : lyrics_on) singers.push_back(by_channel[ch]->name);
+        // the same parts, the words now on the ones that sing them
         std::vector<std::string> wanted;
         for (const MidiPart &p : parts) wanted.push_back(p.name);
         try {
@@ -3443,6 +3494,12 @@ void Studio::take_midi(const std::string &path, bool append) {
           ", " + std::to_string(total) + " notes, " + fmt_g(std::nearbyint(got.bpm)) + " bpm, " + format_sig(got.sig) +
           (append ? ", its tempo and time signature now the song's" : "")));
     if (got.closed_rests) say(W(plural(size_t(got.closed_rests), "short rest") + " closed"));
+    if (singers.size() > 1) {
+        std::string sung;
+        for (size_t k = 0; k < singers.size(); ++k)
+            sung += (k == 0 ? "" : k + 1 == singers.size() ? " and " : ", ") + singers[k];
+        say(W("the lyrics are shared by " + sung + ", each singing those on its own notes"));
+    }
     if (tempo_map) {
         sync_tracks(int(first) + 1);
         sync(0);

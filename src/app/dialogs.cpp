@@ -1523,7 +1523,9 @@ LyricTrackDialog::LyricTrackDialog(wxWindow *parent, const wxArrayString &parts)
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
     wxStaticText *about = new wxStaticText(this, wxID_ANY,
                                            "The lyrics in this file could belong to any of these tracks. Which "
-                                           "track are they sung on? That track is the one that sings.");
+                                           "track are they sung on? That track is the one that sings. If much of "
+                                           "them falls outside its notes, you are asked next which track sings "
+                                           "the rest.");
     about->Wrap(380);
     outer->Add(about, 0, wxALL, 8);
     choice_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxSize(300, -1), parts);
@@ -1531,6 +1533,22 @@ LyricTrackDialog::LyricTrackDialog(wxWindow *parent, const wxArrayString &parts)
     outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
     SetSizerAndFit(outer);
     // the first chosen, so a screen reader has a track to read, not a blank
+    if (!parts.empty()) choice_->SetSelection(0);
+    choice_->SetFocus();
+}
+
+LyricRestDialog::LyricRestDialog(wxWindow *parent, const wxString &about, const wxArrayString &parts)
+    : wxDialog(parent, wxID_ANY, "Import MIDI") {
+    wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
+    wxStaticText *text = new wxStaticText(this, wxID_ANY, about);
+    text->Wrap(380);
+    outer->Add(text, 0, wxALL, 8);
+    choice_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxSize(300, -1), parts);
+    labelled(this, outer, "Track for the rest of the lyrics", choice_, 1);
+    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
+    // Cancel goes on with the import, the rest of the lyrics where they are
+    if (wxWindow *none = FindWindow(wxID_CANCEL)) none->SetLabel("&None");
+    SetSizerAndFit(outer);
     if (!parts.empty()) choice_->SetSelection(0);
     choice_->SetFocus();
 }

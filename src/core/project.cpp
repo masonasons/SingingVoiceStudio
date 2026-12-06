@@ -1432,7 +1432,8 @@ ImportedPart from_midi_played(const MidiFile &midi, const MidiTrack &track, cons
 
 int MidiPart::voice() const { return drums ? kGmDrums : kGmBase + std::max(0, program); }
 
-std::vector<MidiPart> midi_parts(const std::string &path, int lyrics_on, const ProgramNames &program_names) {
+std::vector<MidiPart> midi_parts(const std::string &path, const std::vector<int> &lyrics_on,
+                                 const ProgramNames &program_names) {
     MidiFile midi = read_midi(path, lyrics_on);
     std::vector<MidiPart> out;
     for (const auto &nt : named_tracks(midi, program_names)) {
@@ -1450,7 +1451,11 @@ std::vector<MidiPart> midi_parts(const std::string &path, int lyrics_on, const P
 
 LyricChoice lyric_choice(const std::string &path) {
     MidiFile midi = read_midi(path);
-    return {midi.lyric_channels, midi.likely_lyric_channel};
+    return {midi.lyric_channels, midi.likely_lyric_channel, midi.lyric_melody};
+}
+
+LyricSpread lyric_spread(const std::string &path, const std::vector<int> &singers) {
+    return read_midi(path, singers).lyrics;
 }
 
 std::vector<std::string> parts_to_play(const std::vector<MidiPart> &parts) {
@@ -1606,7 +1611,7 @@ std::vector<std::pair<std::string, int>> midi_tracks(const std::string &path, co
 }
 
 Imported import_midi(const std::string &path, const std::vector<std::string> &names, double close_rests,
-                     const std::vector<std::string> &played, bool remove_velocities, int lyrics_on,
+                     const std::vector<std::string> &played, bool remove_velocities, const std::vector<int> &lyrics_on,
                      const std::vector<int> &programs, bool close_word_rests, bool remove_volumes,
                      const ProgramNames &program_names) {
     MidiFile midi = read_midi(path, lyrics_on);
