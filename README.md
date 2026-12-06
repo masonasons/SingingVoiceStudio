@@ -16,8 +16,8 @@ by SoundFonts:
 | **Eloquence** | Reed, Shelley, Bobby, Rocko, Glen, Sandy, Grandma, Grandpa | 5000 - 5007 | Eloquent Technology's formant synthesiser, later IBM's ViaVoice TTS, the voice of JAWS, its US English reimplemented in C (github.com/Mudb0y/openevv), compiled in; its frames are laid out again to the notes and synthesised by its own Klatt synthesiser (not on macOS) |
 | **BeSTspeech** | BeSTspeech 1 to 6 | 6000 - 6005 | Berkeley Speech Technologies' diphone synthesiser of HumanWare's Keynote GOLD, its 1995 English build reimplemented in C (github.com/Mudb0y/openbst), compiled in; its frames are laid out again to the notes, one pitch period at a time |
 | **Prose 2000** | Standard, Deep, High | 7000 - 7002 | Speech Plus's text-to-speech board of 1988, its v3.4.1 firmware decompiled into C with a model of its DSP (github.com/rommix0/prose2000_reborn), compiled in; its frames are laid out again to the notes and synthesised by its own frame builder and DSP model |
-| **SharpVox** | Paul, Beth, Chris, Deborah, Jack, Jess, John, Matt, Pirate, Tommy, Whisper | 8000 - 8010 | a Klatt formant synthesiser with DECtalk's phonemes (github.com/dectalk/SharpVoxTTS), compiled in and sung through its singing layer with the shared pitch curve in every frame |
-| **TruVoice** | Peter, Sidney, Eager Eddie, Deep Douglas, Biff, Grandpa Amos, Melvin, Alex, Wanda, Julia, Frank | 9000 - 9010 | Centigram's text-to-speech system, the voice of Microsoft Agent and a descendant of the Prose 2000, its 1997 English engine decompiled into C (github.com/RetroBunn/OpenTV), compiled in with its tables; its frames are laid out again to the notes and synthesised by its own synthesiser, each given its period: exactly, with the voice's own jitter, for the voices that creak (Grandpa Amos, Melvin, Alex, Frank), and to the whole sample, retuned afterwards, for the steady ones (not on macOS yet) |
+| **TruVoice** | Peter, Sidney, Eager Eddie, Deep Douglas, Biff, Grandpa Amos, Melvin, Alex, Wanda, Julia, Frank | 8000 - 8010 | Centigram's text-to-speech system, the voice of Microsoft Agent and a descendant of the Prose 2000, its 1997 English engine decompiled into C (github.com/RetroBunn/OpenTV), compiled in with its tables; its frames are laid out again to the notes and synthesised by its own synthesiser, each given its period: exactly, with the voice's own jitter, for the voices that creak (Grandpa Amos, Melvin, Alex, Frank), and to the whole sample, retuned afterwards, for the steady ones (not on macOS yet) |
+| **SharpVox** | Paul, Beth, Chris, Deborah, Jack, Jess, John, Matt, Pirate, Tommy, Whisper | 9000 - 9010 | a Klatt formant synthesiser with DECtalk's phonemes (github.com/dectalk/SharpVoxTTS), compiled in and sung through its singing layer with the shared pitch curve in every frame |
 | **GM Soundbank** | the 128 General MIDI instruments and a drum kit | 100000 - 100127, 100128 | VocalWriter 2.0's own instrument bank and wavetable synthesiser, which played its MIDI tracks (see below) |
 | **SoundFonts** | every preset of each SoundFont (.sf2) loaded, up to a thousand | 101000 - 101999 for the first, 102000 - 102999 for the next, and so on | played by TinySoundFont (github.com/schellingb/TinySoundFont), compiled in (see below) |
 
@@ -26,7 +26,9 @@ written with DECtalk Betty still says Betty on a machine without DECtalk and
 says why it cannot sing there. The engines that sing have the numbers below
 100000, room for more of them; the instruments come after, from 100000 on. A
 song is saved with the name of every voice but VocalWriter's own as well, and
-the name wins if the numbers ever disagree.
+the name wins if the numbers ever disagree. TruVoice and SharpVox have traded
+numbers, so that TruVoice sits beside the Prose 2000 it descends from; a song
+saved with the old numbers keeps its voices by their names.
 
 Everything renders through one path. A part is cut into phrases at its rests,
 the consonants are moved in front of the beat so the vowel lands on it, each

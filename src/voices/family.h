@@ -14,8 +14,8 @@
 //     5000 -   5999   Eloquence
 //     6000 -   6999   BeSTspeech
 //     7000 -   7999   Prose 2000
-//     8000 -   8999   SharpVox
-//     9000 -   9999   TruVoice
+//     8000 -   8999   TruVoice, the Prose 2000's descendant, beside it
+//     9000 -   9999   SharpVox
 //    10000 -  99999   kept for engines still to come that sing
 //   100000 - 100999   the GM Soundbank: VocalWriter's own General MIDI
 //                     instruments (GMBank), 100000 + the GM program, and
@@ -28,7 +28,9 @@
 //
 // The number is not the only thing a song keeps: a voice outside
 // VocalWriter's bank is saved with its name as well (see Track::voice_name),
-// and the name wins if the two ever disagree.
+// and the name wins if the two ever disagree. SharpVox and TruVoice traded
+// their 8000s and 9000s on that: a song saved with the old numbers, or by a
+// build that still has them, keeps its voices.
 #pragma once
 
 #include <memory>
@@ -48,8 +50,8 @@ enum : int {
     kEloquenceBase = 5000,
     kBestBase = 6000,
     kProseBase = 7000,
-    kSharpVoxBase = 8000,
-    kTruVoiceBase = 9000,
+    kTruVoiceBase = 8000,
+    kSharpVoxBase = 9000,
     kGmBase = 100000,
     kSoundFontBase = 101000,
     kFamilySpan = 1000,
