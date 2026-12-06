@@ -1298,9 +1298,34 @@ ImportedPart from_midi(const MidiFile &midi, const MidiTrack &track, const std::
     std::vector<std::pair<long, double>> wheel;
     for (const auto &m : track.mods) wheel.push_back({m.first, double(m.second)});
     std::sort(wheel.begin(), wheel.end());
-    std::vector<MidiNote> ordered = track.notes;
-    std::stable_sort(ordered.begin(), ordered.end(),
+    std::vector<MidiNote> sorted = track.notes;
+    std::stable_sort(sorted.begin(), sorted.end(),
                      [](const MidiNote &a, const MidiNote &b) { return a.tick < b.tick; });
+    // A chord is sung on one of its notes (in_chord), the one with the word,
+    // else the top one, which pair_up gives its syllable to, from the moment
+    // the chord opens: each of the others would be a short note, sung before
+    // it and taking a syllable's place. A syllable coming after the chord's
+    // own keeps a note of its own.
+    std::vector<MidiNote> ordered;
+    size_t opens = 0;
+    for (size_t k = 0; k < sorted.size(); ++k) {
+        const MidiNote &n = sorted[k];
+        bool worded = !n.text.empty() || !n.phonemes.empty();
+        bool was_worded = !ordered.empty() && (!ordered.back().text.empty() || !ordered.back().phonemes.empty());
+        if (!ordered.empty() && in_chord(sorted[opens], n, div) &&
+            !(worded && was_worded && n.tick > sorted[opens].tick)) {
+            MidiNote &was = ordered.back();
+            if (worded || (!was_worded && n.pitch >= was.pitch)) {
+                long end = n.tick + n.duration;
+                was = n;
+                was.tick = sorted[opens].tick;
+                was.duration = end - was.tick;
+            }
+            continue;
+        }
+        opens = k;
+        ordered.push_back(n);
+    }
     // Where each note falls rather than how long each one is, cut to a
     // whole tick as ConvertSMF rescales it, and counting from the start of
     // the file, so nothing drifts and a part that comes in late stays late.

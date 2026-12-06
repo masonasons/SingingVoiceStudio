@@ -108,6 +108,11 @@ struct MidiFile {
 //: the nearest syllable.
 MidiFile read_midi(const std::string &path, const std::vector<int> &lyrics_on = {});
 
+//: Whether `next` sounds in the chord `first` opens: it starts with it, or
+//: within a 32nd note of it while it still sounds, as a chord played in by
+//: hand is spread; a note held a little into the next, legato, is not.
+bool in_chord(const MidiNote &first, const MidiNote &next, double div);
+
 //: Split VocalWriter's phoneme string: every uppercase symbol is two letters,
 //: every lowercase one is one, so "swIYt" is s w IY t; "_" is a rest.
 std::vector<std::string> split_phonemes(const std::string &s);

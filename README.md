@@ -255,12 +255,21 @@ VocalWriter's own program number picks. A MIDI file
 opened from the desktop or named on the command line comes in the same way.
 One that cannot be read, or a VocalWriter song that cannot, says why in a
 box of its own, put away with OK, to the system's critical stop sound.
-A syllable the file gives no note of its own is sung where it falls: one
+A chord in a part that sings is sung on one of its notes, the one with the
+syllable, or else its top one, from where the chord starts. Notes starting
+together are a chord, and so is a note starting within a 32nd note of one
+still sounding, as a chord played in by hand is spread, but not a melody
+sung legato, each note held a little into the next. A syllable the file
+gives no note of its own is sung where it falls: one
 in the middle of a note ("the sea" on one note) divides it there, and one
 in a rest ("to" before "see") has a note from there to the next, at that
 note's pitch. Where the note is bent from one pitch to the next as the
 syllable comes, it is divided where the bend arrives, so the syllable starts
-on its own pitch. A word in brackets with no note of its own, as a karaoke
+on its own pitch. One coming within a 32nd note of the start of a note
+that already sings a syllable makes that syllable a pick-up ("og" written
+on the note of "vir-ker"): it is sung as much before the note, in the rest
+there, and the note is the later syllable's. A word in brackets with no
+note of its own, as a karaoke
 file names the instrument of an interlude, "(Harp)", is not sung, nor are
 the lyrics without notes before the part's first note, the title and the
 singer a karaoke file shows first. A word over

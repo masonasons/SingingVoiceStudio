@@ -259,6 +259,17 @@ std::vector<std::pair<long, std::string>> syllables(std::vector<std::pair<long, 
     return words;
 }
 
+//: How many chords `notes` (sorted by time) sound, a note alone being one.
+size_t chords(const std::vector<MidiNote> &notes, double div) {
+    size_t n = 0, opens = 0;
+    for (size_t k = 0; k < notes.size(); ++k)
+        if (!n || !in_chord(notes[opens], notes[k], div)) {
+            opens = k;
+            ++n;
+        }
+    return n;
+}
+
 //: Each syllable's note, as an index into `notes` (sorted by time), or -1.
 //: A syllable takes the nearest note not yet taken, keeping their order: one
 //: up to a 32nd note before it (never as much as half way to the next note),
@@ -267,12 +278,15 @@ std::vector<std::pair<long, std::string>> syllables(std::vector<std::pair<long, 
 //: 16th. `exact` counts those that sit right on their note.
 std::vector<int> pair_up(const std::vector<MidiNote> &notes,
                          const std::vector<std::pair<long, std::string>> &syls, double div, int *exact) {
-    // a chord sings on its top note, the last one at its moment
+    // a chord sings on its top note, at the moment it opens
     std::vector<long> ticks;
     std::vector<int> index;
+    size_t opens = 0;
     for (size_t k = 0; k < notes.size(); ++k) {
-        if (!ticks.empty() && ticks.back() == notes[k].tick) index.back() = int(k);
-        else {
+        if (!ticks.empty() && in_chord(notes[opens], notes[k], div)) {
+            if (notes[k].pitch >= notes[size_t(index.back())].pitch) index.back() = int(k);
+        } else {
+            opens = k;
             ticks.push_back(notes[k].tick);
             index.push_back(int(k));
         }
@@ -417,6 +431,35 @@ void put_words(std::vector<MidiNote> &notes, const std::vector<std::pair<long, i
         MidiNote piece;
         piece.tick = t;
         piece.text = syls[s].second;
+        // A syllable on a note with the next coming within a 32nd note of it
+        // is a pick-up, "og" written on the note of "vir-ker": it is sung
+        // that much before the note, in the rest there, leaving the note to
+        // the next syllable.
+        long lead = on ? t - on->tick : 0;
+        if (on && s > 0 && at[s - 1] >= 0 && on == &notes[size_t(at[s - 1])] && double(lead) * 8 <= div) {
+            long from = on->tick - lead;
+            bool room = true;
+            for (const MidiNote &n : notes) room = room && !(n.tick < on->tick && n.tick + n.duration > from);
+            // a note made in the rest before ends that much sooner
+            MidiNote *rest = nullptr;
+            for (MidiNote &n : made)
+                if (n.tick < on->tick && n.tick + n.duration > from) {
+                    if (n.tick + n.duration == on->tick && from - n.tick >= shortest) rest = &n;
+                    else room = false;
+                }
+            if (room) {
+                if (rest) rest->duration = from - rest->tick;
+                piece.tick = from;
+                piece.duration = lead;
+                piece.pitch = on->pitch;
+                piece.velocity = on->velocity;
+                piece.text = syls[s - 1].second;
+                made.push_back(piece);
+                at[s] = at[s - 1];
+                at[s - 1] = -2;
+                continue;
+            }
+        }
         if (on) {
             long end = on->tick + on->duration;
             long at_bend = bend_arrives(bends, on->tick, end, t, div);
@@ -475,9 +518,8 @@ int lyric_channel(const RawTrack &trk, const std::vector<int> &used, double div)
         const std::vector<MidiNote> &notes = trk.channel[ch].notes;
         std::vector<int> at = pair_up(notes, syls, div, &exact);
         int hits = int(std::count_if(at.begin(), at.end(), [](int k) { return k >= 0; }));
-        std::set<long> onsets;
-        for (const MidiNote &n : notes) onsets.insert(n.tick);
-        scores.push_back({ch, hits, exact, onsets.empty() ? 0.0 : double(hits) / onsets.size()});
+        size_t onsets = chords(notes, div);
+        scores.push_back({ch, hits, exact, onsets ? double(hits) / double(onsets) : 0.0});
     }
     if (scores.empty()) return used.front();
     int best = 0;
@@ -592,9 +634,7 @@ SharedLyrics share_lyrics(const RawTrack &trk, const std::vector<int> &singers, 
     std::map<int, double> score;
     for (const auto &c : out.taken) {
         if (!c.second) continue;
-        std::set<long> onsets;
-        for (const MidiNote &n : trk.channel[c.first].notes) onsets.insert(n.tick);
-        score[c.first] = double(c.second) * c.second / double(onsets.size());
+        score[c.first] = double(c.second) * c.second / double(chords(trk.channel[c.first].notes, div));
         out.likeliest.push_back(c.first);
     }
     std::stable_sort(out.likeliest.begin(), out.likeliest.end(), [&](int a, int b) { return score[a] > score[b]; });
@@ -619,6 +659,11 @@ std::vector<int> xf_melody(const std::vector<std::string> &cues) {
 }
 
 }  // namespace
+
+bool in_chord(const MidiNote &first, const MidiNote &next, double div) {
+    long apart = next.tick - first.tick;
+    return apart == 0 || (next.tick < first.tick + first.duration && double(apart) * 8 <= div);
+}
 
 bool LyricSpread::more() const { return outside >= kFewSyllables && outside * 10 >= syllables; }
 
