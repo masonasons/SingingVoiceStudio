@@ -133,6 +133,12 @@ volume is the exception: where another engine sings, the mix follows it. A
 track's velocity, which its notes follow unless they have their own, is 114
 to begin with, VocalWriter's: its notes window put a new note in at 90%.
 
+**A number outside its field's range** is said in every field, the song
+settings' and a track's as well as a note's, and in Go to bar: OK says what
+the field takes, "Consonant length goes from 10 to 100, so 150 is too
+high.", and gives the field back to be put right, rather than the value
+being moved quietly to the nearest it can be.
+
 **A voice change** is a controller too: from where it stands, the track
 sings with another voice, any engine's. A track that only ever changes
 between VocalWriter's voices is sung, with its own sequencer turned on, as

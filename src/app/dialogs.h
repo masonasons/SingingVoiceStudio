@@ -192,6 +192,8 @@ public:
 
 private:
     void on_ok(wxCommandEvent &evt);
+    bool check_pitch();
+    bool check_beats();
     void on_insert(wxCommandEvent &);
     void on_preview(wxCommandEvent &);
     void on_points(const CurveKind &kind);
@@ -215,6 +217,10 @@ std::vector<Note> chord_rows(const Note &note, const std::vector<int> &pitches);
 bool control_reaches(const std::string &key, int voice);
 //: A voice's name without its engine's: "Betty", "Cello" for "GM Cello".
 std::string short_voice_name(const std::string &name, const std::string &engine);
+//: What is said of `typed` in the field `name`, not a number (a whole one,
+//: if `whole`) from `lo` to `hi`, or from `lo` up if `hi` is infinite:
+//: "Tempo goes from 5 to 500, so 600 is too high."
+wxString range_said(const wxString &name, double lo, double hi, const wxString &typed, bool whole);
 
 //: Settings that belong to the whole song rather than to one part.
 class SongSettingsDialog : public wxDialog {

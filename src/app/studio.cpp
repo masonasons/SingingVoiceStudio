@@ -1671,19 +1671,20 @@ void Studio::on_goto_bar(wxCommandEvent &) {
         at += n.beats;
     }
     int last_bar = bar_at.back();
-    wxTextEntryDialog dlg(this, W("Bar number, 1 to " + std::to_string(last_bar)), "Go to bar", "1");
-    // the 1 selected, so a bar typed replaces it
-    for (wxWindow *w : dlg.GetChildren())
-        if (wxTextCtrl *t = wxDynamicCast(w, wxTextCtrl)) dlg.CallAfter([t] { t->SelectAll(); });
-    bool ok = dlg.ShowModal() == wxID_OK;
-    wxString text = dlg.GetValue();
-    if (!ok) return;
-    long want;
-    wxString t = text;
-    t.Trim(true).Trim(false);
-    if (!t.ToLong(&want)) {
-        say("'" + text + "' is not a bar number");
-        return;
+    // asked again until it is a bar of the song, rather than gone to the
+    // nearest one
+    wxString text = "1";
+    long want = 0;
+    for (;;) {
+        wxTextEntryDialog dlg(this, W("Bar number, 1 to " + std::to_string(last_bar)), "Go to bar", text);
+        // selected, so a bar typed replaces it
+        for (wxWindow *w : dlg.GetChildren())
+            if (wxTextCtrl *t = wxDynamicCast(w, wxTextCtrl)) dlg.CallAfter([t] { t->SelectAll(); });
+        if (dlg.ShowModal() != wxID_OK) return;
+        text = dlg.GetValue();
+        text.Trim(true).Trim(false);
+        if (text.ToLong(&want) && want >= 1 && want <= last_bar) break;
+        wxMessageBox(range_said("Bar number", 1, last_bar, text, true), "Go to bar", wxOK | wxICON_ERROR, this);
     }
     for (int i = 0; i < int(notes().size()); ++i) {
         if (bar_at[size_t(i)] >= want) {
@@ -1694,7 +1695,6 @@ void Studio::on_goto_bar(wxCommandEvent &) {
             return;
         }
     }
-    say(W("the song ends at bar " + std::to_string(last_bar)));
 }
 
 //: Fill the rest of the bar with silence, which is what a time signature is
