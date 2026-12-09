@@ -179,7 +179,7 @@ int main(int argc, char **argv) {
         ids.insert(v.id);
     }
     check(voices.size() == 11 && ids.size() == 11, "11 voices, every number different");
-    check(voices.front().id == kSharpVoxBase && voices.front().name == "SharpVox Paul", "8000 is SharpVox Paul");
+    check(voices.front().id == kSharpVoxBase && voices.front().name == "SharpVox Paul", "9000 is SharpVox Paul");
 
     std::string bad = sharpvox_self_check();
     check(bad.empty(), "phoneme table: all 57 VocalWriter phonemes map to SharpVox phonemes" +

@@ -7,8 +7,9 @@
 // which is what that event is for. Both are read.
 //
 // A track that plays on several channels, as a type 0 file's one track does,
-// is read as a track for each channel, and its lyrics go to the channel they
-// are sung on.
+// is read as a track for each channel, and its lyrics go to the channels they
+// are sung on: one, or several taking turns, a verse each or a line each.
+// Yamaha's XF files keep theirs in a chunk of their own, which is read too.
 #pragma once
 
 #include <map>
@@ -65,6 +66,24 @@ struct MidiTrack {
     std::vector<TimeSig> time_sigs;
 };
 
+//: How a track's lyrics fall on the notes of the channels singing them.
+struct LyricSpread {
+    //: the syllables of the song, the title before its first note left out
+    int syllables = 0;
+    //: how many of them fall outside the notes of every channel singing
+    int outside = 0;
+    //: of those, how many each other channel that could sing them has a
+    //: note starting on, and those with any, the likeliest to sing them
+    //: first: those with a syllable on most of their notes
+    std::map<int, int> taken;
+    std::vector<int> likeliest;
+    //: Whether so much is outside that another channel seems to sing it: a
+    //: tenth of the syllables, and no fewer than kFewSyllables. A word or
+    //: two sung where the melody rests is not that.
+    bool more() const;
+};
+const int kFewSyllables = 8;
+
 struct MidiFile {
     int format = 0;
     int division = 480;
@@ -74,11 +93,25 @@ struct MidiFile {
     //: on; empty when there is nothing to choose.
     std::vector<int> lyric_channels;
     int likely_lyric_channel = -1;
+    //: and the channels that sing them, in order, and how the lyrics fall
+    //: on their notes
+    std::vector<int> lyric_singers;
+    //: the ones of them an XF file's lyrics header names as the melody
+    std::vector<int> lyric_melody;
+    LyricSpread lyrics;
 };
 
-//: Throws std::runtime_error. `lyrics_on`: the channel a type 0 file's
-//: lyrics go to, one of its lyric_channels; -1 for the likely one.
-MidiFile read_midi(const std::string &path, int lyrics_on = -1);
+//: Throws std::runtime_error. `lyrics_on`: the channels a type 0 file's
+//: lyrics go to, in order, each one of its lyric_channels; none for the
+//: likely ones. A syllable goes to each of them with a note starting on it,
+//: else to the first holding a note through it, else to the one singing
+//: the nearest syllable.
+MidiFile read_midi(const std::string &path, const std::vector<int> &lyrics_on = {});
+
+//: Whether `next` sounds in the chord `first` opens: it starts with it, or
+//: within a 32nd note of it while it still sounds, as a chord played in by
+//: hand is spread; a note held a little into the next, legato, is not.
+bool in_chord(const MidiNote &first, const MidiNote &next, double div);
 
 //: Split VocalWriter's phoneme string: every uppercase symbol is two letters,
 //: every lowercase one is one, so "swIYt" is s w IY t; "_" is a rest.

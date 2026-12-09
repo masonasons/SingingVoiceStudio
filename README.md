@@ -16,8 +16,8 @@ by SoundFonts:
 | **Eloquence** | Reed, Shelley, Bobby, Rocko, Glen, Sandy, Grandma, Grandpa | 5000 - 5007 | Eloquent Technology's formant synthesiser, later IBM's ViaVoice TTS, the voice of JAWS, its US English reimplemented in C (github.com/Mudb0y/openevv), compiled in; its frames are laid out again to the notes and synthesised by its own Klatt synthesiser (not on macOS) |
 | **BeSTspeech** | BeSTspeech 1 to 6 | 6000 - 6005 | Berkeley Speech Technologies' diphone synthesiser of HumanWare's Keynote GOLD, its 1995 English build reimplemented in C (github.com/Mudb0y/openbst), compiled in; its frames are laid out again to the notes, one pitch period at a time |
 | **Prose 2000** | Standard, Deep, High | 7000 - 7002 | Speech Plus's text-to-speech board of 1988, its v3.4.1 firmware decompiled into C with a model of its DSP (github.com/rommix0/prose2000_reborn), compiled in; its frames are laid out again to the notes and synthesised by its own frame builder and DSP model |
-| **SharpVox** | Paul, Beth, Chris, Deborah, Jack, Jess, John, Matt, Pirate, Tommy, Whisper | 8000 - 8010 | a Klatt formant synthesiser with DECtalk's phonemes (github.com/dectalk/SharpVoxTTS), compiled in and sung through its singing layer with the shared pitch curve in every frame |
-| **TruVoice** | Peter, Sidney, Eager Eddie, Deep Douglas, Biff, Grandpa Amos, Melvin, Alex, Wanda, Julia, Frank | 9000 - 9010 | Centigram's text-to-speech system, the voice of Microsoft Agent and a descendant of the Prose 2000, its 1997 English engine decompiled into C (github.com/RetroBunn/OpenTV), compiled in with its tables; its frames are laid out again to the notes and synthesised by its own synthesiser, each given its period: exactly, with the voice's own jitter, for the voices that creak (Grandpa Amos, Melvin, Alex, Frank), and to the whole sample, retuned afterwards, for the steady ones (not on macOS yet) |
+| **TruVoice** | Peter, Sidney, Eager Eddie, Deep Douglas, Biff, Grandpa Amos, Melvin, Alex, Wanda, Julia, Frank | 8000 - 8010 | Centigram's text-to-speech system, the voice of Microsoft Agent and a descendant of the Prose 2000, its 1997 English engine decompiled into C (github.com/RetroBunn/OpenTV), compiled in with its tables; its frames are laid out again to the notes and synthesised by its own synthesiser, each given its period: exactly, with the voice's own jitter, for the voices that creak (Grandpa Amos, Melvin, Alex, Frank), and to the whole sample, retuned afterwards, for the steady ones (not on macOS yet) |
+| **SharpVox** | Paul, Beth, Chris, Deborah, Jack, Jess, John, Matt, Pirate, Tommy, Whisper | 9000 - 9010 | a Klatt formant synthesiser with DECtalk's phonemes (github.com/dectalk/SharpVoxTTS), compiled in and sung through its singing layer with the shared pitch curve in every frame |
 | **GM Soundbank** | the 128 General MIDI instruments and a drum kit | 100000 - 100127, 100128 | VocalWriter 2.0's own instrument bank and wavetable synthesiser, which played its MIDI tracks (see below) |
 | **SoundFonts** | every preset of each SoundFont (.sf2) loaded, up to a thousand | 101000 - 101999 for the first, 102000 - 102999 for the next, and so on | played by TinySoundFont (github.com/schellingb/TinySoundFont), compiled in (see below) |
 
@@ -26,7 +26,9 @@ written with DECtalk Betty still says Betty on a machine without DECtalk and
 says why it cannot sing there. The engines that sing have the numbers below
 100000, room for more of them; the instruments come after, from 100000 on. A
 song is saved with the name of every voice but VocalWriter's own as well, and
-the name wins if the numbers ever disagree.
+the name wins if the numbers ever disagree. TruVoice and SharpVox have traded
+numbers, so that TruVoice sits beside the Prose 2000 it descends from; a song
+saved with the old numbers keeps its voices by their names.
 
 Everything renders through one path. A part is cut into phrases at its rests,
 the consonants are moved in front of the beat so the vowel lands on it, each
@@ -131,6 +133,12 @@ volume is the exception: where another engine sings, the mix follows it. A
 track's velocity, which its notes follow unless they have their own, is 114
 to begin with, VocalWriter's: its notes window put a new note in at 90%.
 
+**A number outside its field's range** is said in every field, the song
+settings' and a track's as well as a note's, and in Go to bar: OK says what
+the field takes, "Consonant length goes from 10 to 100, so 150 is too
+high.", and gives the field back to be put right, rather than the value
+being moved quietly to the nearest it can be.
+
 **A voice change** is a controller too: from where it stands, the track
 sings with another voice, any engine's. A track that only ever changes
 between VocalWriter's voices is sung, with its own sequencer turned on, as
@@ -184,8 +192,8 @@ MIDI file's CC 7 by CC 11 comes in, is taken the same way: a track at 50% is
 12 dB down, where for the other engines it is 6 dB.
 
 The Soundbank manager's last box, Default soundbank, says what plays the parts
-of a MIDI file or a VocalWriter song that are not sung when it is imported: GM
-Soundbank (built-in), or one of the SoundFonts, which then plays each part
+of a MIDI file that are not sung when it is imported: GM Soundbank
+(built-in), or one of the SoundFonts, which then plays each part
 with its preset in bank 0 of the part's program, failing that the same program
 in another bank, and the drums with its kit at program 0 in bank 128, failing
 that any kit; a part it has nothing for stays on the GM Soundbank. The octave
@@ -199,9 +207,10 @@ voices first plays.
 command line. Each vocal track comes in as a part with everything VocalWriter
 sang it with: the syllables, phonemes and lyrics, the velocities, the
 controls above, the pitch bends and a voice change wherever the track has
-one. Each instrument track comes in played by the default soundbank, with its
-notes, velocities, program changes and controls, the drum track on the drum
-kit. The song's tempo changes come in on a Tempo track at the top, as a MIDI
+one. Each instrument track comes in played by the GM Soundbank, as
+VocalWriter played it, whatever the default soundbank is, with its notes,
+velocities, program changes and controls, the drum track on the drum kit.
+The song's tempo changes come in on a Tempo track at the top, as a MIDI
 file's do, with its reverb and its end (File > Song settings, Song end).
 The karaoke track is left out. With VocalWriter's own sequencer turned on
 (above), a song opened this way and exported to WAV is, sample for sample,
@@ -225,9 +234,23 @@ with, ticks or unticks all the others, so a few are chosen by unticking it and
 ticking those. A type 0 file, every part on one track of the file, has its
 lyrics on that track rather than on a part, so when more than one of the
 parts chosen could sing them Import then asks which one does, in a box that
-starts on the first; one of them sings them unasked. On the command line the same,
-the likeliest taken, and a file without words played throughout;
-`--sing-all` sings every part. Each track takes its volume from the
+starts on the first; one of them sings them unasked. A song may share its
+lyrics among several parts, a verse each or a line each: when a tenth of the
+syllables or more, and no fewer than eight, fall outside the notes of the
+part chosen, Import says how many and asks which part sings the rest, the
+parts in the same order with those already singing left out, each with how
+many of the syllables left fall on its notes, in a box that starts on the
+first; it asks again until little is left over or None is chosen. A syllable is then sung by every part
+chosen with a note starting on it, so two parts singing the same words both
+sing them, else by the first holding a note through it, else by the part
+singing the syllables nearest it; a word or two sung where the melody rests
+asks nothing. Yamaha's XF files keep their lyrics in a chunk of their own
+after the track, which is read too, and name the melody's channels: those
+of the parts chosen sing the lyrics without the first question, and only
+what is left outside their notes is asked about. On the command line the same, the likeliest taken, and
+another while the part with notes for half of what is left over is there to
+take it, and a file without words played throughout; `--sing-all` sings
+every part. Each track takes its volume from the
 file, CC 7 by CC 11 with both at 127 being 100%, at its loudest, with
 VocalWriter's volume control against that where it changes, and its pan,
 CC 10, from the one at its first note, each change after that a controller
@@ -240,12 +263,21 @@ VocalWriter's own program number picks. A MIDI file
 opened from the desktop or named on the command line comes in the same way.
 One that cannot be read, or a VocalWriter song that cannot, says why in a
 box of its own, put away with OK, to the system's critical stop sound.
-A syllable the file gives no note of its own is sung where it falls: one
+A chord in a part that sings is sung on one of its notes, the one with the
+syllable, or else its top one, from where the chord starts. Notes starting
+together are a chord, and so is a note starting within a 32nd note of one
+still sounding, as a chord played in by hand is spread, but not a melody
+sung legato, each note held a little into the next. A syllable the file
+gives no note of its own is sung where it falls: one
 in the middle of a note ("the sea" on one note) divides it there, and one
 in a rest ("to" before "see") has a note from there to the next, at that
 note's pitch. Where the note is bent from one pitch to the next as the
 syllable comes, it is divided where the bend arrives, so the syllable starts
-on its own pitch. A word in brackets with no note of its own, as a karaoke
+on its own pitch. One coming within a 32nd note of the start of a note
+that already sings a syllable makes that syllable a pick-up ("og" written
+on the note of "vir-ker"): it is sung as much before the note, in the rest
+there, and the note is the later syllable's. A word in brackets with no
+note of its own, as a karaoke
 file names the instrument of an interlude, "(Harp)", is not sung, nor are
 the lyrics without notes before the part's first note, the title and the
 singer a karaoke file shows first. A word over
@@ -299,8 +331,13 @@ bits on CC 20 and 52, and the detune as RPN 1, the fine tuning. A song
 without them is the file VocalWriter wrote. A backing track is a file
 already, and is left out.
 
+**Import settings** (Settings > Import settings, Ctrl+Shift+I) gathers what
+decides how a MIDI file comes in: the short rests closed, below, and the
+velocities, volume changes and held vowels further on, each a box to tick,
+which keep their own keys, Ctrl+Shift+E, L and D, in the main window.
+
 **Short rests** between two notes can be closed as a MIDI file comes in
-(Settings > Close short rests when importing MIDI, Ctrl+Shift+I, off until it
+(Close short rests when importing MIDI in Import settings, off until it
 is turned on; `--close-rests BEATS` on the command line): a rest no longer
 than the length set there, a quarter of a beat to begin with, is taken out
 and the note before it held on, its bend and wheel stretched with it, so a
@@ -312,9 +349,9 @@ rests: it was made for VocalWriter already.
 
 **A vowel held over several notes**, as a MIDI file's lyrics leave a word
 sung on more than one note, or Add word lays one over more notes than it has
-syllables, can be sung on its first sound until the last of them (Settings >
-Sing a vowel held over several notes on its first sound when importing MIDI
-or adding a word, Ctrl+Shift+D, off until it is turned on): "day" over three
+syllables, can be sung on its first sound until the last of them (Sing a
+vowel held over several notes on its first sound in Import settings, on
+import and in Add word, Ctrl+Shift+D, off until it is turned on): "day" over three
 notes is d EH, EH, EY rather than d EY, EY, EY, and in the same way AY, AW
 and AR are held on AA, OY and OR on O, IR on IY, UR on UH and XR on EH. YU
 goes the other way, its y sung once: "few" over three notes is f YU, UW, UW
@@ -347,12 +384,12 @@ place in the bank; it is renumbered as it opens, and saved as version 3.
 
 **Velocities** come in on every note of a MIDI file, sung or played, as
 VocalWriter took them in: the one most of a track's notes have is the
-track's, and a note keeps its own where it differs. Settings > Remove note
-velocities from sung tracks when importing MIDI (Ctrl+Shift+E, off until it
-is turned on; `--remove-velocities` on the command line) leaves the sung
-tracks with the track's alone. A VocalWriter song keeps them all. In the
-same way Settings > Remove volume changes from sung tracks when importing
-MIDI (Ctrl+Shift+L, off until it is turned on; `--remove-volumes` on the
+track's, and a note keeps its own where it differs. Remove note velocities
+from sung tracks in Import settings (Ctrl+Shift+E, off until it is turned
+on; `--remove-velocities` on the command line) leaves the sung tracks with
+the track's alone. A VocalWriter song keeps them all. In the same way Remove
+volume changes from sung tracks in Import settings (Ctrl+Shift+L, off until
+it is turned on; `--remove-volumes` on the
 command line) leaves the sung tracks the track's volume without the changes
 on their notes, for a file that swells and fades its melody on every phrase
 as an instrument would. A track's velocity changed in its settings takes
@@ -604,7 +641,7 @@ Ctrl and Option for Alt, and Option+H to hear a note.
 | Ctrl+Shift+R | a rest to the end of the bar |
 | Ctrl+Shift+C | add a controller: a tempo or time signature change for the entire song |
 | Ctrl+E, or Enter on a note | edit it, including its pitch bend |
-| Ctrl+L | make the note the cursor is on a rest, as long and at the same pitch |
+| Ctrl+L | make the note the cursor is on a rest, as long and at the same pitch, or every selected note when there are several |
 | Application key or Shift+F10 | the Track menu on a track, the Note menu on a note, as a context menu |
 | Ctrl+D, or Delete | remove it |
 | Alt+Up / Alt+Down | transpose a semitone |
@@ -623,7 +660,7 @@ Ctrl and Option for Alt, and Option+H to hear a note.
 | Ctrl+O / Ctrl+S | open and save a project |
 | Ctrl+I | import a MIDI file or a VocalWriter song |
 | Ctrl+Shift+A | append a MIDI file under the song's tracks |
-| Ctrl+Shift+I | whether importing MIDI closes the short rests between notes |
+| Ctrl+Shift+I | the import settings: the rests closed, and what the sung tracks keep of their velocities, volume changes and held vowels |
 | Ctrl+Shift+E | whether importing MIDI removes the note velocities from the sung tracks |
 | Ctrl+Shift+L | whether importing MIDI removes the volume changes from the sung tracks |
 | Ctrl+Shift+D | whether importing MIDI and adding a word sing a vowel held over several notes on its first sound |

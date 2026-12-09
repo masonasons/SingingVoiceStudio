@@ -119,19 +119,14 @@ Reverb parse_reverb(const std::string &text) {
 
 //: A project, a VocalWriter song, a MIDI file or a sound file, the MIDI
 //: imported and the sound file put on a backing track exactly as the window
-//: does it. `slot`: the SoundFont that plays the parts not sung,
-//: or -1 for the GM Soundbank (soundbank_slot).
+//: does it. `slot`: the SoundFont that plays a MIDI file's parts not sung,
+//: or -1 for the GM Soundbank (soundbank_slot); a VocalWriter song's
+//: instruments are the GM Soundbank's whatever it is.
 Song open_song(const std::string &path, double close_rests, bool sing_all, bool remove_velocities,
                bool remove_volumes, bool plain_held, bool close_word_rests, int slot) {
     if (is_vocalwriter_song(path)) {
         VwSongImport got = import_vocalwriter_song(path, vocalwriter_program_voices());
         for (const std::string &n : got.notes) say(n);
-        if (slot >= 0)
-            for (Track &t : got.song.tracks) {
-                std::optional<int> was = t.voice_id;
-                play_on_soundfont(t.voice_id, t.notes, slot);
-                if (t.voice_id != was) t.voice_name.reset();
-            }
         return got.song;
     }
     if (is_audio_file(path)) {
@@ -145,7 +140,7 @@ Song open_song(const std::string &path, double close_rests, bool sing_all, bool 
     ProgramNames program_names;
     if (slot >= 0)
         program_names = [slot](int program, bool drums) { return soundfont_program_name(program, drums, slot); };
-    std::vector<MidiPart> parts = midi_parts(path, -1, program_names);
+    std::vector<MidiPart> parts = midi_parts(path, {}, program_names);
     for (const auto &p : parts) names.push_back(p.name);
     if (names.empty()) throw std::runtime_error(base_name(path) + " has no notes in it");
     // the parts without words played by the default soundbank, if it can play
@@ -153,7 +148,7 @@ Song open_song(const std::string &path, double close_rests, bool sing_all, bool 
     Family *gm = Registry::get().family_of(kGmBase);
     if (!sing_all && (slot >= 0 || (gm && gm->available(&why)))) played = parts_to_play(parts);
     else if (!sing_all) say("every part is sung: the GM Soundbank cannot play here (" + why + ")");
-    Imported got = import_midi(path, names, close_rests, played, remove_velocities, -1, vocalwriter_program_voices(),
+    Imported got = import_midi(path, names, close_rests, played, remove_velocities, {}, vocalwriter_program_voices(),
                                close_word_rests, remove_volumes, program_names);
     if (slot >= 0)
         for (ImportedPart &p : got.parts)
@@ -394,7 +389,7 @@ int run_cli(const CliArgs &args) {
 
     // the default soundbank, if it can play here
     int slot = settings.default_soundbank.empty() ? -1 : soundfont_slot(settings.default_soundbank);
-    if (!settings.default_soundbank.empty() && (is_midi_file(args.file) || is_vocalwriter_song(args.file))) {
+    if (!settings.default_soundbank.empty() && is_midi_file(args.file)) {
         std::string why = "it is not loaded";
         Family *f = slot >= 0 ? Registry::get().family_of(soundfont_base(slot)) : nullptr;
         if (!f || !f->available(&why)) {

@@ -192,6 +192,8 @@ public:
 
 private:
     void on_ok(wxCommandEvent &evt);
+    bool check_pitch();
+    bool check_beats();
     void on_insert(wxCommandEvent &);
     void on_preview(wxCommandEvent &);
     void on_points(const CurveKind &kind);
@@ -215,6 +217,10 @@ std::vector<Note> chord_rows(const Note &note, const std::vector<int> &pitches);
 bool control_reaches(const std::string &key, int voice);
 //: A voice's name without its engine's: "Betty", "Cello" for "GM Cello".
 std::string short_voice_name(const std::string &name, const std::string &engine);
+//: What is said of `typed` in the field `name`, not a number (a whole one,
+//: if `whole`) from `lo` to `hi`, or from `lo` up if `hi` is infinite:
+//: "Tempo goes from 5 to 500, so 600 is too high."
+wxString range_said(const wxString &name, double lo, double hi, const wxString &typed, bool whole);
 
 //: Settings that belong to the whole song rather than to one part.
 class SongSettingsDialog : public wxDialog {
@@ -264,16 +270,17 @@ private:
     std::vector<wxSizer *> groups_;
 };
 
-//: Whether a MIDI import closes the short rests between notes, and up to how long.
-class CloseRestsDialog : public wxDialog {
+//: How a MIDI file comes in: whether the import closes the short rests
+//: between notes, and up to how long, and what the sung tracks keep of
+//: their velocities, volume changes and held vowels.
+class ImportSettingsDialog : public wxDialog {
 public:
-    CloseRestsDialog(wxWindow *parent, bool on, double beats, bool in_words);
-    bool on() const { return on_->GetValue(); }
-    double beats() const;
-    bool in_words() const { return words_->GetValue(); }
+    ImportSettingsDialog(wxWindow *parent, const Settings &settings);
+    //: the import settings as the dialog leaves them, into `settings`
+    void apply(Settings &settings) const;
 
 private:
-    wxCheckBox *on_, *words_;
+    wxCheckBox *on_, *words_, *velocities_, *volumes_, *held_;
     wxTextCtrl *beats_;
     double was_;
 };
@@ -300,6 +307,19 @@ private:
 class LyricTrackDialog : public wxDialog {
 public:
     LyricTrackDialog(wxWindow *parent, const wxArrayString &parts);
+    int chosen() const { return choice_->GetSelection(); }
+
+private:
+    wxChoice *choice_;
+};
+
+//: Which track sings the lyrics a type 0 MIDI file leaves outside the notes
+//: of the tracks chosen to sing them so far, as `about` says: one of
+//: `parts`, chosen in a box that starts on the first. None, in place of
+//: Cancel, leaves them with the tracks already chosen.
+class LyricRestDialog : public wxDialog {
+public:
+    LyricRestDialog(wxWindow *parent, const wxString &about, const wxArrayString &parts);
     int chosen() const { return choice_->GetSelection(); }
 
 private:

@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/midifile.h"
 #include "voices/singer.h"
 
 namespace svs {
@@ -354,17 +355,23 @@ struct MidiPart {
     //: the GM Soundbank voice it would be played with
     int voice() const;
 };
-//: `lyrics_on`: the channel a type 0 file's lyrics go to (lyric_choice);
-//: -1 for the one most of them fall on.
-std::vector<MidiPart> midi_parts(const std::string &path, int lyrics_on = -1,
+//: `lyrics_on`: the channels a type 0 file's lyrics go to, in order
+//: (lyric_choice, lyric_spread); none for the likely ones (read_midi).
+std::vector<MidiPart> midi_parts(const std::string &path, const std::vector<int> &lyrics_on = {},
                                  const ProgramNames &program_names = {});
 //: The channels a type 0 file's lyrics could be sung on, and the likeliest;
 //: none when there is nothing to choose (one channel, or no lyrics).
 struct LyricChoice {
     std::vector<int> channels;
     int likely = -1;
+    //: those an XF file names as its melody, which sing them unasked
+    std::vector<int> melody;
 };
 LyricChoice lyric_choice(const std::string &path);
+//: How a type 0 file's lyrics fall on the notes of the channels `singers`,
+//: and so whether another channel seems to sing the ones left outside them
+//: (LyricSpread::more), and which.
+LyricSpread lyric_spread(const std::string &path, const std::vector<int> &singers);
 //: The parts an import plays on the GM Soundbank: every one without words,
 //: so only a part with words is sung, and none in a file without them.
 std::vector<std::string> parts_to_play(const std::vector<MidiPart> &parts);
@@ -408,7 +415,8 @@ struct Imported {
 //: the sung parts keep the track's volume, none of its changes on the notes.
 Imported import_midi(const std::string &path, const std::vector<std::string> &names, double close_rests = 0,
                      const std::vector<std::string> &played = {}, bool remove_velocities = false,
-                     int lyrics_on = -1, const std::vector<int> &programs = {}, bool close_word_rests = false,
+                     const std::vector<int> &lyrics_on = {}, const std::vector<int> &programs = {},
+                     bool close_word_rests = false,
                      bool remove_volumes = false, const ProgramNames &program_names = {});
 
 // -- tracks an instrument plays ---------------------------------------------

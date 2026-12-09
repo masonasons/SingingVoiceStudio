@@ -10,10 +10,11 @@
 # the engine's object files with nm to find those tables, so it needs Python 3
 # and nm, which the msys2 build has.
 #
-# English alone: the Spanish engine and British English are left out
-# (TVTTS_NO_ES, TVTTS_NO_ENGB), since what the singer uses -- phonemes in,
-# frames out, frames in -- is the American engine's. src/port/main.c is the
-# library's own command line and is not built.
+# English alone: the German, French, Spanish, Italian, British English and
+# Mandarin engines are left out (TVTTS_NO_DE, TVTTS_NO_FR, TVTTS_NO_ES,
+# TVTTS_NO_IT, TVTTS_NO_ENGB, TVTTS_NO_ZH), since what the singer uses --
+# phonemes in, frames out, frames in -- is the American engine's.
+# src/port/main.c is the library's own command line and is not built.
 #
 # SVS_TRUVOICE_DIR names another OpenTV checkout to build instead of the
 # submodule, for working on the engine and the singer together.
@@ -54,7 +55,8 @@ set_target_properties(svs_truvoice_engine PROPERTIES C_STANDARD 11 C_STANDARD_RE
 # as the engine's own build has them: the original's arithmetic wraps, and
 # its tables are read through pointers of other types. Its warnings are its own.
 target_compile_options(svs_truvoice_engine PRIVATE -O2 -fwrapv -fno-strict-aliasing -w)
-target_compile_definitions(svs_truvoice_engine PRIVATE TVTTS_NO_ES TVTTS_NO_ENGB)
+target_compile_definitions(svs_truvoice_engine PRIVATE TVTTS_NO_DE TVTTS_NO_FR TVTTS_NO_ES TVTTS_NO_IT
+                                                       TVTTS_NO_ENGB TVTTS_NO_ZH)
 
 # the tables, laid out from the objects that read them
 add_custom_command(

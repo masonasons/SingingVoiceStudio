@@ -393,8 +393,8 @@ int main(int argc, char **argv) {
         ids.insert(v.id);
     }
     check(voices.size() == 11 && ids.size() == 11, "11 voices, every number different");
-    check(voices.front().id == kTruVoiceBase && voices.front().name == "TruVoice Peter", "9000 is TruVoice Peter");
-    check(voices.back().id == kTruVoiceBase + 10 && voices.back().name == "TruVoice Frank", "9010 is TruVoice Frank");
+    check(voices.front().id == kTruVoiceBase && voices.front().name == "TruVoice Peter", "8000 is TruVoice Peter");
+    check(voices.back().id == kTruVoiceBase + 10 && voices.back().name == "TruVoice Frank", "8010 is TruVoice Frank");
 
     std::string bad = truvoice_self_check();
     check(bad.empty(), "phoneme table: all 57 VocalWriter phonemes map to TruVoice's codes, and the voices are the engine's" +
@@ -477,7 +477,8 @@ int main(int argc, char **argv) {
             double want = PitchCurve::midi_to_hz(p.notes[i].midi);
             worst = std::max(worst, hz > 0 ? std::fabs(1200 * std::log2(hz / want)) : 9999.0);
         }
-        write_wav(join_path(out, "truvoice_9000_exact.wav"), exact.samples, 1, kSampleRate);
+        write_wav(join_path(out, "truvoice_" + std::to_string(kTruVoiceBase) + "_exact.wav"), exact.samples, 1,
+                  kSampleRate);
         check(worst < 10, "sung on exact periods, as the creaking voices are, every note is on its pitch (worst " +
                               std::to_string(worst) + " cents)");
     }

@@ -45,9 +45,9 @@ enum {
     ID_ADD_REST, ID_IMPORT, ID_EXPORT, ID_AUTO_PREVIEW, ID_PANTHERA, ID_EXPORT_TRACKS,
     ID_BAR_REST, ID_GOTO_BAR, ID_METRONOME, ID_PLAY_PAUSE, ID_PANES,
     ID_TRACK_NEW, ID_TRACK_BACKING, ID_TRACK_EDIT, ID_TRACK_REMOVE, ID_TRACK_MUTE, ID_TRACK_SOLO,
-    ID_TRACK_UP, ID_TRACK_DOWN, ID_PREVIEW_TIMER, ID_RECOVERY_TIMER, ID_ADD_CONTROLLER, ID_CLOSE_RESTS,
-    ID_REMOVE_VELOCITIES, ID_APPEND, ID_OWN_PATH, ID_PLAIN_HELD, ID_FOLLOW, ID_FOLLOW_TIMER, ID_EXPORT_TIMER,
-    ID_EXPORT_MIDI, ID_ADD_WORD_EXISTING, ID_OCTAVE_INSTRUMENTS, ID_ADD_TEXT, ID_REMOVE_VOLUMES,
+    ID_TRACK_UP, ID_TRACK_DOWN, ID_PREVIEW_TIMER, ID_RECOVERY_TIMER, ID_ADD_CONTROLLER, ID_IMPORT_SETTINGS,
+    ID_APPEND, ID_OWN_PATH, ID_FOLLOW, ID_FOLLOW_TIMER, ID_EXPORT_TIMER,
+    ID_EXPORT_MIDI, ID_ADD_WORD_EXISTING, ID_OCTAVE_INSTRUMENTS, ID_ADD_TEXT,
     ID_TRACK_TRANSPOSE_UP, ID_TRACK_TRANSPOSE_DOWN, ID_TRACK_OCTAVE_UP, ID_TRACK_OCTAVE_DOWN, ID_SOUNDBANKS,
     ID_NOTE_TO_REST, ID_TRACK_LOUDER, ID_TRACK_QUIETER, ID_TRACK_PAN_LEFT, ID_TRACK_PAN_RIGHT,
     ID_SHOW_UNFINISHED, ID_TRACK_CUT, ID_TRACK_COPY, ID_TRACK_PASTE,
@@ -368,7 +368,7 @@ wxMenu *Studio::note_menu() {
                  "A change from here on, taking no time: a tempo or time signature change applies to the entire song");
     note->Append(ID_EDIT, K("&Edit note...\tCtrl+E"), "Edit the selected note");
     note->Append(ID_NOTE_TO_REST, K("Convert note to rest\tCtrl+L"),
-                 "Make the note the cursor is on a rest, as long and at the same pitch");
+                 "Make the note the cursor is on, or every selected note, a rest, as long and at the same pitch");
     note->AppendSeparator();
     // No tab, so no global accelerator: Ctrl+C belongs to whatever text field
     // has the focus. The notes list handles these keys itself.
@@ -500,22 +500,11 @@ void Studio::build_menu() {
     mi_auto_preview_ = prefs->AppendCheckItem(ID_AUTO_PREVIEW, K("&Preview notes as they change\tCtrl+Shift+P"),
                                               "Hear a note whenever its pitch or length is nudged");
     mi_auto_preview_->Check(settings_.auto_preview);
-    prefs->Append(ID_CLOSE_RESTS, K("Close short &rests when importing MIDI...\tCtrl+Shift+I"),
-                  "Take out the short rests between notes when a MIDI file comes in");
-    mi_remove_velocities_ =
-        prefs->AppendCheckItem(ID_REMOVE_VELOCITIES, K("Remove note &velocities from sung tracks when importing MIDI\tCtrl+Shift+E"),
-                               "Give the sung parts of a MIDI file the track's velocity alone");
-    mi_remove_velocities_->Check(settings_.remove_note_velocities);
-    mi_remove_volumes_ = prefs->AppendCheckItem(
-        ID_REMOVE_VOLUMES, K("Remove volume &changes from sung tracks when importing MIDI\tCtrl+Shift+L"),
-        "Give the sung parts of a MIDI file the track's volume alone, without the swells on their notes");
-    mi_remove_volumes_->Check(settings_.remove_volume_changes);
-    mi_plain_held_ = prefs->AppendCheckItem(
-        ID_PLAIN_HELD,
-        K("Sing a vowel &held over several notes on its first sound when importing MIDI or adding a word\tCtrl+Shift+D"),
-        "The vowel's whole sound on the last note alone: \"day\" over three notes is d EH, EH, EY rather than d EY, EY, "
-        "EY; YU on the first alone, \"few\" as f YU, UW, UW");
-    mi_plain_held_->Check(settings_.plain_held_vowels);
+    // the import settings each keep a key of their own too, Ctrl+Shift+E, L
+    // and D, which on_playback_shortcut answers
+    prefs->Append(ID_IMPORT_SETTINGS, K("&Import settings...\tCtrl+Shift+I"),
+                  "How a MIDI file comes in: the rests closed, and what the sung tracks keep of their velocities, "
+                  "volume changes and held vowels");
     mi_octave_instruments_ = prefs->AppendCheckItem(
         ID_OCTAVE_INSTRUMENTS,
         K("Compensate for the different &octave of certain instruments when using GM Soundbank during playback and "
@@ -607,11 +596,8 @@ void Studio::build_menu() {
     on(ID_AUTO_PREVIEW, &Studio::on_auto_preview);
     on(ID_PANTHERA, &Studio::on_panthera);
     on(ID_SOUNDBANKS, &Studio::on_soundbanks);
-    on(ID_CLOSE_RESTS, &Studio::on_close_rests);
-    on(ID_REMOVE_VELOCITIES, &Studio::on_remove_velocities);
-    on(ID_REMOVE_VOLUMES, &Studio::on_remove_volumes);
+    on(ID_IMPORT_SETTINGS, &Studio::on_import_settings);
     on(ID_OWN_PATH, &Studio::on_own_path);
-    on(ID_PLAIN_HELD, &Studio::on_plain_held);
     on(ID_OCTAVE_INSTRUMENTS, &Studio::on_octave_instruments);
     on(ID_FOLLOW, &Studio::on_follow);
     on(ID_SHOW_UNFINISHED, &Studio::on_show_unfinished);
@@ -619,18 +605,27 @@ void Studio::build_menu() {
 }
 
 //: Ctrl+H and Ctrl+P (Option+H and Cmd+P on a Mac) played directly, without
-//: a menu activation announcement.
+//: a menu activation announcement; and Ctrl+Shift+E, L and D, the import
+//: settings with keys of their own, which have no menu item to carry them.
 void Studio::on_playback_shortcut(wxKeyEvent &evt) {
     int code = evt.GetKeyCode();
     bool mac = is_mac();
-    if (evt.ShiftDown() || (mac && evt.RawControlDown())) {
+    wxCommandEvent e;
+    if (mac && evt.RawControlDown()) {
         evt.Skip();
         return;
     }
     // CmdDown is the Control key on Windows and Command on a Mac
+    if (evt.ShiftDown()) {
+        bool keys = evt.CmdDown() && !evt.AltDown();
+        if (keys && code == 'E') on_remove_velocities(e);
+        else if (keys && code == 'L') on_remove_volumes(e);
+        else if (keys && code == 'D') on_plain_held(e);
+        else evt.Skip();
+        return;
+    }
     bool command = evt.CmdDown() && !evt.AltDown();
     bool hear = mac ? (evt.AltDown() && !evt.CmdDown()) : command;
-    wxCommandEvent e;
     if (code == 'H' && hear) {
         on_hear(e);
         return;
@@ -692,46 +687,74 @@ void Studio::on_auto_preview(wxCommandEvent &) {
         (kept ? "" : ", for this sitting only: the settings file could not be written"));
 }
 
-//: A setting of the program too: whether a MIDI import closes short rests.
-void Studio::on_close_rests(wxCommandEvent &) {
-    CloseRestsDialog dlg(this, settings_.close_rests, settings_.close_rests_beats, settings_.close_word_rests);
-    if (dlg.ShowModal() != wxID_OK) return;
-    settings_.close_rests = dlg.on();
-    settings_.close_rests_beats = dlg.beats();
-    settings_.close_word_rests = dlg.in_words();
-    bool kept = save_settings(settings_);
+namespace {
+
+//: What each import setting with a key of its own does, on or off.
+const char *velocities_said(bool on) {
+    return on ? "importing MIDI removes the note velocities from the sung tracks"
+              : "importing MIDI keeps every note's velocity";
+}
+
+const char *volumes_said(bool on) {
+    return on ? "importing MIDI removes the volume changes from the sung tracks, leaving the track's volume"
+              : "importing MIDI keeps the volume changes on the sung tracks";
+}
+
+const char *held_said(bool on) {
+    return on ? "importing MIDI and adding a word sing a vowel held over several notes on its first sound until the "
+                "last of them"
+              : "importing MIDI and adding a word sing a vowel held over several notes whole on every one of them";
+}
+
+}  // namespace
+
+//: Which rests a MIDI import closes, as the settings have it.
+std::string Studio::rests_said() const {
     std::string words = settings_.close_word_rests ? ", and every rest in the middle of a word" : "";
-    say(W((settings_.close_rests ? "importing MIDI closes the rests between notes up to " +
+    return settings_.close_rests ? "importing MIDI closes the rests between notes up to " +
                                        beat_count(settings_.close_rests_beats) + " long" + words
-                                 : settings_.close_word_rests ? "importing MIDI closes every rest in the middle "
-                                                                "of a word, and keeps the others"
-                                                              : std::string("importing MIDI keeps every rest")) +
-          (kept ? "" : ", for this sitting only: the settings file could not be written")));
+           : settings_.close_word_rests ? "importing MIDI closes every rest in the middle of a word, and keeps the "
+                                          "others"
+                                        : "importing MIDI keeps every rest";
+}
+
+//: Settings of the program too: how a MIDI file comes in. What changed is
+//: said, the rests whether or not they did.
+void Studio::on_import_settings(wxCommandEvent &) {
+    ImportSettingsDialog dlg(this, settings_);
+    if (dlg.ShowModal() != wxID_OK) return;
+    Settings was = settings_;
+    dlg.apply(settings_);
+    bool kept = save_settings(settings_);
+    std::string said = rests_said();
+    if (settings_.remove_note_velocities != was.remove_note_velocities)
+        said += std::string(". ") + velocities_said(settings_.remove_note_velocities);
+    if (settings_.remove_volume_changes != was.remove_volume_changes)
+        said += std::string(". ") + volumes_said(settings_.remove_volume_changes);
+    if (settings_.plain_held_vowels != was.plain_held_vowels)
+        said += std::string(". ") + held_said(settings_.plain_held_vowels);
+    say(W(said + (kept ? "" : ", for this sitting only: the settings file could not be written")));
 }
 
 //: the longest rest a MIDI import closes, or 0 to keep them all
 double Studio::rests_to_close() const { return settings_.close_rests ? settings_.close_rests_beats : 0.0; }
 
-//: A setting of the program too: whether a MIDI import removes the notes'
-//: own velocities from the sung tracks.
+//: A setting of the program too, turned on or off by Ctrl+Shift+E: whether
+//: a MIDI import removes the notes' own velocities from the sung tracks.
 void Studio::on_remove_velocities(wxCommandEvent &) {
-    bool on = mi_remove_velocities_->IsChecked();
+    bool on = !settings_.remove_note_velocities;
     settings_.remove_note_velocities = on;
     bool kept = save_settings(settings_);
-    say(wxString(on ? "importing MIDI removes the note velocities from the sung tracks"
-                    : "importing MIDI keeps every note's velocity") +
-        (kept ? "" : ", for this sitting only: the settings file could not be written"));
+    say(wxString(velocities_said(on)) + (kept ? "" : ", for this sitting only: the settings file could not be written"));
 }
 
-//: A setting of the program too: whether a MIDI import removes the volume
-//: changes from the sung tracks' notes.
+//: A setting of the program too, turned on or off by Ctrl+Shift+L: whether
+//: a MIDI import removes the volume changes from the sung tracks' notes.
 void Studio::on_remove_volumes(wxCommandEvent &) {
-    bool on = mi_remove_volumes_->IsChecked();
+    bool on = !settings_.remove_volume_changes;
     settings_.remove_volume_changes = on;
     bool kept = save_settings(settings_);
-    say(wxString(on ? "importing MIDI removes the volume changes from the sung tracks, leaving the track's volume"
-                    : "importing MIDI keeps the volume changes on the sung tracks") +
-        (kept ? "" : ", for this sitting only: the settings file could not be written"));
+    say(wxString(volumes_said(on)) + (kept ? "" : ", for this sitting only: the settings file could not be written"));
 }
 
 //: A setting of the program too: whether the cursors follow the song as it plays.
@@ -774,17 +797,14 @@ void Studio::follow() {
     }
 }
 
-//: A setting of the program too: whether a vowel a MIDI import or Add word
-//: holds over several notes sings its first sound until the last of them.
+//: A setting of the program too, turned on or off by Ctrl+Shift+D: whether
+//: a vowel a MIDI import or Add word holds over several notes sings its
+//: first sound until the last of them.
 void Studio::on_plain_held(wxCommandEvent &) {
-    bool on = mi_plain_held_->IsChecked();
+    bool on = !settings_.plain_held_vowels;
     settings_.plain_held_vowels = on;
     bool kept = save_settings(settings_);
-    say(wxString(on ? "importing MIDI and adding a word sing a vowel held over several notes on its first sound "
-                      "until the last of them"
-                    : "importing MIDI and adding a word sing a vowel held over several notes whole on every one of "
-                      "them") +
-        (kept ? "" : ", for this sitting only: the settings file could not be written"));
+    say(wxString(held_said(on)) + (kept ? "" : ", for this sitting only: the settings file could not be written"));
 }
 
 //: A setting of the program too: whether the GM Soundbank moves the
@@ -873,7 +893,8 @@ void Studio::on_soundbanks(wxCommandEvent &) {
     bool kept = save_settings(settings_);
     set_soundfonts(fonts);
     mixer_ = std::make_shared<Mixer>();
-    std::string said = plural(fonts.size(), "SoundFont") + " loaded; imported parts that are not sung are played by " +
+    std::string said = plural(fonts.size(), "SoundFont") +
+                       " loaded; the parts of an imported MIDI file that are not sung are played by " +
                        (bank.empty() ? std::string("the GM Soundbank") : strip_extension(base_name(bank)));
     if (!kept) said += ", for this sitting only: the settings file could not be written";
     say(W(said));
@@ -883,8 +904,9 @@ void Studio::on_soundbanks(wxCommandEvent &) {
                                            [this](std::vector<std::string> lines) { status_lines_ = lines; });
 }
 
-//: The SoundFont that plays the parts an import does not sing, by its slot,
-//: or -1 for the GM Soundbank: the default soundbank, if it can play here.
+//: The SoundFont that plays the parts a MIDI import does not sing, by its
+//: slot, or -1 for the GM Soundbank: the default soundbank, if it can play
+//: here. A VocalWriter song's instruments are the GM Soundbank's.
 int Studio::soundbank_slot() {
     if (settings_.default_soundbank.empty()) return -1;
     int slot = soundfont_slot(settings_.default_soundbank);
@@ -955,7 +977,8 @@ void Studio::on_keys(wxCommandEvent &) {
         "which applies to the entire song whichever track it is on",
         "Ctrl+G  go to a bar",
         "Ctrl+E  edit note",
-        "Ctrl+L  make the note the cursor is on a rest, as long and at the same pitch",
+        "Ctrl+L  make the note the cursor is on a rest, as long and at the same pitch, or every selected note "
+        "when there are several",
         "Application key or Shift+F10  the Track menu on a track, the Note menu on a note",
         "Ctrl+D or Delete  remove note",
         "Ctrl+C, Ctrl+X, Ctrl+V  copy, cut and paste notes",
@@ -982,14 +1005,16 @@ void Studio::on_keys(wxCommandEvent &) {
         "Ctrl+Shift+N  start an empty song",
         "Ctrl+O open a project, Ctrl+S save it",
         "Ctrl+,  song settings: tempo, time signature, consonants, reverb, voice controls",
-        "Ctrl+I  import a MIDI file or a VocalWriter song. The parts without words are played by "
+        "Ctrl+I  import a MIDI file or a VocalWriter song. A MIDI file's parts without words are played by "
         "the default soundbank: the GM Soundbank, VocalWriter's own instruments, as VocalWriter played them, "
-        "unless a SoundFont is chosen in the Soundbank manager",
+        "unless a SoundFont is chosen in the Soundbank manager. A VocalWriter song's instruments are always "
+        "played by the GM Soundbank",
         "Ctrl+Shift+K  the Soundbank manager: load SoundFonts, whose instruments then play as engines of their "
         "own, and choose the default soundbank",
         "Ctrl+Shift+A  append a MIDI file: its parts under the song's tracks, its tempo and time signature in "
         "place of the song's",
-        "Ctrl+Shift+I  whether importing MIDI closes the short rests between notes",
+        "Ctrl+Shift+I  the import settings: which rests importing MIDI closes, and what the sung tracks keep of "
+        "their velocities, volume changes and held vowels",
         "Ctrl+Shift+E  whether importing MIDI removes the note velocities from the sung tracks",
         "Ctrl+Shift+L  whether importing MIDI removes the volume changes from the sung tracks",
         "Ctrl+Shift+D  whether importing MIDI and adding a word sing a vowel held over several notes on its "
@@ -1646,19 +1671,20 @@ void Studio::on_goto_bar(wxCommandEvent &) {
         at += n.beats;
     }
     int last_bar = bar_at.back();
-    wxTextEntryDialog dlg(this, W("Bar number, 1 to " + std::to_string(last_bar)), "Go to bar", "1");
-    // the 1 selected, so a bar typed replaces it
-    for (wxWindow *w : dlg.GetChildren())
-        if (wxTextCtrl *t = wxDynamicCast(w, wxTextCtrl)) dlg.CallAfter([t] { t->SelectAll(); });
-    bool ok = dlg.ShowModal() == wxID_OK;
-    wxString text = dlg.GetValue();
-    if (!ok) return;
-    long want;
-    wxString t = text;
-    t.Trim(true).Trim(false);
-    if (!t.ToLong(&want)) {
-        say("'" + text + "' is not a bar number");
-        return;
+    // asked again until it is a bar of the song, rather than gone to the
+    // nearest one
+    wxString text = "1";
+    long want = 0;
+    for (;;) {
+        wxTextEntryDialog dlg(this, W("Bar number, 1 to " + std::to_string(last_bar)), "Go to bar", text);
+        // selected, so a bar typed replaces it
+        for (wxWindow *w : dlg.GetChildren())
+            if (wxTextCtrl *t = wxDynamicCast(w, wxTextCtrl)) dlg.CallAfter([t] { t->SelectAll(); });
+        if (dlg.ShowModal() != wxID_OK) return;
+        text = dlg.GetValue();
+        text.Trim(true).Trim(false);
+        if (text.ToLong(&want) && want >= 1 && want <= last_bar) break;
+        wxMessageBox(range_said("Bar number", 1, last_bar, text, true), "Go to bar", wxOK | wxICON_ERROR, this);
     }
     for (int i = 0; i < int(notes().size()); ++i) {
         if (bar_at[size_t(i)] >= want) {
@@ -1669,7 +1695,6 @@ void Studio::on_goto_bar(wxCommandEvent &) {
             return;
         }
     }
-    say(W("the song ends at bar " + std::to_string(last_bar)));
 }
 
 //: Fill the rest of the bar with silence, which is what a time signature is
@@ -2208,12 +2233,41 @@ void Studio::on_add_rest(wxCommandEvent &) {
     });
 }
 
-//: The note the cursor is on, and no other, made a rest as long and at the
-//: same pitch. Its word, bend and wheel go; the controls it carries stay, as
-//: they hold for the notes after it.
+//: The note the cursor is on made a rest as long and at the same pitch, or
+//: with several selected every one of them, as Delete takes them all. Its
+//: word, bend and wheel go; the controls it carries stay, as they hold for
+//: the notes after it.
 void Studio::on_note_to_rest(wxCommandEvent &) {
     if (!takes_notes()) return;
     undoable("convert note to rest", [&] {
+        auto to_rest = [](Note &n) {
+            Note rest({kRest}, n.pitch, n.beats);
+            rest.controls = n.controls;
+            n = rest;
+        };
+        std::vector<int> rows = selected();
+        if (rows.size() > 1) {
+            // a controller, a rest and a chord's note but the last are passed over
+            std::vector<int> made;
+            for (int k : rows) {
+                Note &n = notes()[size_t(k)];
+                if (n.controller || n.is_rest() || n.beats <= 0) continue;
+                to_rest(n);
+                made.push_back(k);
+            }
+            if (made.empty()) {
+                say("none of the selected notes can be a rest: each is a rest already, a controller or a chord's "
+                    "note that takes no time");
+                return;
+            }
+            touch();
+            sync(rows[0]);
+            select_only(rows);
+            size_t left = rows.size() - made.size();
+            say(W(plural(made.size(), "note") + (made.size() == 1 ? " now a rest" : " now rests") +
+                  (left ? ", " + std::to_string(left) + " of the selected left as they were" : std::string())));
+            return;
+        }
         int i = list_->FocusedRow();
         if (i < 0 || i >= int(notes().size())) i = selection();
         if (i < 0) {
@@ -2234,12 +2288,10 @@ void Studio::on_note_to_rest(wxCommandEvent &) {
             say("a chord's note takes no time of its own, so it cannot be a rest");
             return;
         }
-        Note rest({kRest}, n.pitch, n.beats);
-        rest.controls = n.controls;
-        n = rest;
+        to_rest(n);
         touch();
         sync(i);
-        say(W("now a rest of " + beat_count(rest.beats)));
+        say(W("now a rest of " + beat_count(n.beats)));
     });
 }
 
@@ -3234,7 +3286,7 @@ void Studio::take_midi(const std::string &path, bool append) {
         program_names = [slot](int program, bool drums) { return soundfont_program_name(program, drums, slot); };
     std::vector<MidiPart> parts;
     try {
-        parts = midi_parts(path, -1, program_names);
+        parts = midi_parts(path, {}, program_names);
     } catch (const std::exception &e) {
         cannot_load(path, e.what());
         return;
@@ -3275,23 +3327,74 @@ void Studio::take_midi(const std::string &path, bool append) {
     }
     // Then which of the parts chosen sings the lyrics, the first to begin
     // with; one sings them unasked, and with none every part is played.
-    int lyrics_on = -1;
+    std::vector<int> lyrics_on;
+    std::vector<std::string> singers;
     if (ask_lyrics) {
         wxArrayString labels;
         std::vector<int> channels;
+        std::map<int, const MidiPart *> by_channel;
         for (const MidiPart &p : parts) {
             if (std::find(choice.channels.begin(), choice.channels.end(), p.channel) == choice.channels.end()) continue;
             channels.push_back(p.channel);
             labels.Add(W(described(p)));
+            by_channel[p.channel] = &p;
         }
+        // the parts that sing, in order, as a sentence
+        auto joined = [&by_channel](const std::vector<int> &chs) {
+            std::string out;
+            for (size_t k = 0; k < chs.size(); ++k)
+                out += (k == 0 ? "" : k + 1 == chs.size() ? " and " : ", ") + by_channel[chs[k]]->name;
+            return out;
+        };
         if (channels.size() > 1) {
-            LyricTrackDialog ask(this, labels);
-            if (ask.ShowModal() != wxID_OK || ask.chosen() < 0) return;
-            lyrics_on = channels[size_t(ask.chosen())];
+            // An XF file names the channels of its melody: those of the parts
+            // chosen sing the lyrics unasked.
+            for (int ch : choice.melody)
+                if (by_channel.count(ch)) lyrics_on.push_back(ch);
+            if (!lyrics_on.empty()) {
+                say(W("the lyrics are sung by " + joined(lyrics_on) + ", as the file names its melody"));
+            } else {
+                LyricTrackDialog ask(this, labels);
+                if (ask.ShowModal() != wxID_OK || ask.chosen() < 0) return;
+                lyrics_on = {channels[size_t(ask.chosen())]};
+            }
+            // While much of the lyrics falls outside the notes of the parts
+            // singing them, another part seems to sing the rest, a verse or
+            // a line of its own: which is asked, in the file's order with the
+            // parts already singing left out, until little is left over or
+            // none is chosen.
+            for (;;) {
+                LyricSpread spread;
+                try {
+                    spread = lyric_spread(path, lyrics_on);
+                } catch (const std::exception &) {
+                    break;
+                }
+                std::vector<int> more;
+                wxArrayString offered;
+                for (int ch : channels) {
+                    if (std::find(lyrics_on.begin(), lyrics_on.end(), ch) != lyrics_on.end()) continue;
+                    more.push_back(ch);
+                    offered.Add(W(described(*by_channel[ch]) + ", " + std::to_string(spread.taken[ch]) +
+                                  " of the syllables left on its notes"));
+                }
+                // asked only while much is left and a part has a note for some of it
+                if (!spread.more() || spread.likeliest.empty() || more.empty()) break;
+                LyricRestDialog rest(this,
+                                     W(std::to_string(spread.outside) + " of the " + std::to_string(spread.syllables) +
+                                       " syllables of the lyrics fall outside the notes of " + joined(lyrics_on) +
+                                       ", so it looks as if more than one track sings them. Which track sings the "
+                                       "rest? None leaves them with " +
+                                       (lyrics_on.size() == 1 ? "that track." : "those tracks.")),
+                                     offered);
+                if (rest.ShowModal() != wxID_OK || rest.chosen() < 0) break;
+                lyrics_on.push_back(more[size_t(rest.chosen())]);
+            }
         } else if (channels.size() == 1) {
-            lyrics_on = channels[0];
+            lyrics_on = {channels[0]};
         }
-        // the same parts, the words now on the one that sings them
+        for (int ch : lyrics_on) singers.push_back(by_channel[ch]->name);
+        // the same parts, the words now on the ones that sing them
         std::vector<std::string> wanted;
         for (const MidiPart &p : parts) wanted.push_back(p.name);
         try {
@@ -3391,6 +3494,12 @@ void Studio::take_midi(const std::string &path, bool append) {
           ", " + std::to_string(total) + " notes, " + fmt_g(std::nearbyint(got.bpm)) + " bpm, " + format_sig(got.sig) +
           (append ? ", its tempo and time signature now the song's" : "")));
     if (got.closed_rests) say(W(plural(size_t(got.closed_rests), "short rest") + " closed"));
+    if (singers.size() > 1) {
+        std::string sung;
+        for (size_t k = 0; k < singers.size(); ++k)
+            sung += (k == 0 ? "" : k + 1 == singers.size() ? " and " : ", ") + singers[k];
+        say(W("the lyrics are shared by " + sung + ", each singing those on its own notes"));
+    }
     if (tempo_map) {
         sync_tracks(int(first) + 1);
         sync(0);
@@ -3453,14 +3562,8 @@ void Studio::import_vocalwriter(const std::string &path) {
         cannot_load(path, e.what());
         return;
     }
-    // its instruments on the default soundbank
-    int slot = soundbank_slot();
-    if (slot >= 0)
-        for (Track &t : got.song.tracks) {
-            std::optional<int> was = t.voice_id;
-            play_on_soundfont(t.voice_id, t.notes, slot);
-            if (t.voice_id != was) t.voice_name.reset();
-        }
+    // its instruments on the GM Soundbank, as VocalWriter played them,
+    // whatever the default soundbank is
     Clock clock = got.song.clock();
     take(got.song, "");
     import_name_ = base_name(strip_extension(path));

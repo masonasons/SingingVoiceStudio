@@ -1298,9 +1298,34 @@ ImportedPart from_midi(const MidiFile &midi, const MidiTrack &track, const std::
     std::vector<std::pair<long, double>> wheel;
     for (const auto &m : track.mods) wheel.push_back({m.first, double(m.second)});
     std::sort(wheel.begin(), wheel.end());
-    std::vector<MidiNote> ordered = track.notes;
-    std::stable_sort(ordered.begin(), ordered.end(),
+    std::vector<MidiNote> sorted = track.notes;
+    std::stable_sort(sorted.begin(), sorted.end(),
                      [](const MidiNote &a, const MidiNote &b) { return a.tick < b.tick; });
+    // A chord is sung on one of its notes (in_chord), the one with the word,
+    // else the top one, which pair_up gives its syllable to, from the moment
+    // the chord opens: each of the others would be a short note, sung before
+    // it and taking a syllable's place. A syllable coming after the chord's
+    // own keeps a note of its own.
+    std::vector<MidiNote> ordered;
+    size_t opens = 0;
+    for (size_t k = 0; k < sorted.size(); ++k) {
+        const MidiNote &n = sorted[k];
+        bool worded = !n.text.empty() || !n.phonemes.empty();
+        bool was_worded = !ordered.empty() && (!ordered.back().text.empty() || !ordered.back().phonemes.empty());
+        if (!ordered.empty() && in_chord(sorted[opens], n, div) &&
+            !(worded && was_worded && n.tick > sorted[opens].tick)) {
+            MidiNote &was = ordered.back();
+            if (worded || (!was_worded && n.pitch >= was.pitch)) {
+                long end = n.tick + n.duration;
+                was = n;
+                was.tick = sorted[opens].tick;
+                was.duration = end - was.tick;
+            }
+            continue;
+        }
+        opens = k;
+        ordered.push_back(n);
+    }
     // Where each note falls rather than how long each one is, cut to a
     // whole tick as ConvertSMF rescales it, and counting from the start of
     // the file, so nothing drifts and a part that comes in late stays late.
@@ -1432,7 +1457,8 @@ ImportedPart from_midi_played(const MidiFile &midi, const MidiTrack &track, cons
 
 int MidiPart::voice() const { return drums ? kGmDrums : kGmBase + std::max(0, program); }
 
-std::vector<MidiPart> midi_parts(const std::string &path, int lyrics_on, const ProgramNames &program_names) {
+std::vector<MidiPart> midi_parts(const std::string &path, const std::vector<int> &lyrics_on,
+                                 const ProgramNames &program_names) {
     MidiFile midi = read_midi(path, lyrics_on);
     std::vector<MidiPart> out;
     for (const auto &nt : named_tracks(midi, program_names)) {
@@ -1450,7 +1476,11 @@ std::vector<MidiPart> midi_parts(const std::string &path, int lyrics_on, const P
 
 LyricChoice lyric_choice(const std::string &path) {
     MidiFile midi = read_midi(path);
-    return {midi.lyric_channels, midi.likely_lyric_channel};
+    return {midi.lyric_channels, midi.likely_lyric_channel, midi.lyric_melody};
+}
+
+LyricSpread lyric_spread(const std::string &path, const std::vector<int> &singers) {
+    return read_midi(path, singers).lyrics;
 }
 
 std::vector<std::string> parts_to_play(const std::vector<MidiPart> &parts) {
@@ -1606,7 +1636,7 @@ std::vector<std::pair<std::string, int>> midi_tracks(const std::string &path, co
 }
 
 Imported import_midi(const std::string &path, const std::vector<std::string> &names, double close_rests,
-                     const std::vector<std::string> &played, bool remove_velocities, int lyrics_on,
+                     const std::vector<std::string> &played, bool remove_velocities, const std::vector<int> &lyrics_on,
                      const std::vector<int> &programs, bool close_word_rests, bool remove_volumes,
                      const ProgramNames &program_names) {
     MidiFile midi = read_midi(path, lyrics_on);

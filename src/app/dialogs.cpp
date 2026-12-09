@@ -44,23 +44,83 @@ wxSizer *buttons(wxDialog *d) { return d->CreateStdDialogButtonSizer(wxOK | wxCA
 //: the most new notes Add word lays one word over
 const int kMostWordNotes = 16;
 
-//: Whether `field` holds a number from `lo` to `hi`, or is blank where
-//: `blank` allows it. If not, it is said, and the field is given back to be
-//: put right rather than the value quietly moved into range.
+//: the shortest note the dialogs make, in beats
+const double kShortestBeats = 0.05;
+
+//: Whether `field` holds a number from `lo` to `hi` (from `lo` up, if `hi`
+//: is infinite), or is blank where `blank` allows it. If not, it is said,
+//: and the field is given back to be put right rather than the value
+//: quietly moved into range.
 bool check_range(wxDialog *d, wxTextCtrl *field, const wxString &name, double lo, double hi, bool blank) {
     wxString t = field->GetValue();
     t.Trim(true).Trim(false);
     if (t.empty() && blank) return true;
     double v = 0;
-    bool number = t.ToCDouble(&v);
-    if (number && v >= lo && v <= hi) return true;
-    wxString range = name + " goes from " + W(fmt_g(lo)) + " to " + W(fmt_g(hi));
-    wxString said = !number ? range + "; type a number in that range."
-                            : range + ", so " + t + " is too " + (v < lo ? "low." : "high.");
-    wxMessageBox(said, d->GetTitle(), wxOK | wxICON_ERROR, d);
+    if (t.ToCDouble(&v) && v >= lo && v <= hi) return true;
+    wxMessageBox(range_said(name, lo, hi, t, false), d->GetTitle(), wxOK | wxICON_ERROR, d);
     field->SetFocus();
     field->SelectAll();
     return false;
+}
+
+//: What was typed in a spin control, for check_spin: wx puts the value into
+//: range as the box is left, so a number out of range would be moved
+//: quietly before OK could see it.
+struct Typed : wxClientData {
+    wxString text;      // as it was when the box was left
+    wxString shown;     // as wx put it then
+    bool leaving = false;
+};
+
+//: A spin control from `lo` to `hi`, keeping what is typed in it (Typed).
+wxSpinCtrl *spin(wxWindow *parent, int lo, int hi, int value, int width) {
+    wxSpinCtrl *s = new wxSpinCtrl(parent, wxID_ANY, "", wxDefaultPosition, wxSize(width, -1), wxSP_ARROW_KEYS, lo,
+                                   hi, value);
+    Typed *typed = new Typed;
+    s->SetClientObject(typed);   // the control owns it
+    // before wx's own handler puts it into range
+    s->Bind(wxEVT_KILL_FOCUS, [s, typed](wxFocusEvent &e) {
+        typed->text = s->GetTextValue();
+        typed->leaving = true;
+        s->CallAfter([s, typed] {
+            typed->shown = s->GetTextValue();
+            typed->leaving = false;
+        });
+        e.Skip();
+    });
+    // cleared by typing or the arrows, not by the box put into range as it is left
+    s->Bind(wxEVT_TEXT, [typed](wxCommandEvent &e) {
+        if (!typed->leaving) typed->text.clear();
+        e.Skip();
+    });
+    return s;
+}
+
+//: Whether spin control `s` holds a whole number in its range, as
+//: check_range: what was typed in it is checked, not what wx made of it, and
+//: it is put back in the box to be put right.
+bool check_spin(wxDialog *d, wxSpinCtrl *s) {
+    wxString t = s->GetTextValue();
+    Typed *typed = dynamic_cast<Typed *>(s->GetClientObject());
+    // what was typed, unless the box has been changed since
+    if (typed && !typed->text.empty() && (typed->leaving || t == typed->shown)) t = typed->text;
+    t.Trim(true).Trim(false);
+    long v = 0;
+    if (t.ToLong(&v) && v >= s->GetMin() && v <= s->GetMax()) return true;
+    wxMessageBox(range_said(s->GetName(), s->GetMin(), s->GetMax(), t, true), d->GetTitle(),
+                 wxOK | wxICON_ERROR, d);
+    s->SetValue(t);
+    s->SetFocus();
+    s->SetSelection(-1, -1);
+    return false;
+}
+
+//: Every spin control of `d` that is there to be used, as check_spin.
+bool check_spins(wxDialog *d) {
+    for (wxWindow *w : d->GetChildren())
+        if (wxSpinCtrl *s = wxDynamicCast(w, wxSpinCtrl))
+            if (s->IsShown() && s->IsEnabled() && !check_spin(d, s)) return false;
+    return true;
 }
 
 //: The voices the engine and voice boxes offer: those that can sing here,
@@ -146,10 +206,10 @@ public:
         phon_ = new wxTextCtrl(this, wxID_ANY, W(spaced(w.phonemes)), wxDefaultPosition, wxSize(260, -1));
         labelled(this, outer, "Phonemes", phon_, 1, "separated by spaces, a full stop between syllables");
         select_on_focus(phon_);
-        count_ = new wxSpinCtrl(this, wxID_ANY, "", wxDefaultPosition, wxSize(80, -1), wxSP_ARROW_KEYS, 1,
-                                std::max(1, most), notes);
+        count_ = spin(this, 1, std::max(1, most), notes, 80);
         labelled(this, outer, "Notes to use", count_);
         outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
+        Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) { if (check_spins(this)) e.Skip(); }, wxID_OK);
         SetSizerAndFit(outer);
         phon_->SetFocus();
     }
@@ -221,7 +281,7 @@ void AddWordDialog::build(double beats) {
     }
     outer->Add(row, 0);
 
-    count_ = new wxSpinCtrl(this, wxID_ANY, "", wxDefaultPosition, wxSize(80, -1), wxSP_ARROW_KEYS, 1, 1, 1);
+    count_ = spin(this, 1, 1, 1, 80);
     count_->Bind(wxEVT_SPINCTRL, &AddWordDialog::on_count, this);
     // no hint here: a spin control's edit box takes its name from the
     // caption as written, so the name has to stand on its own
@@ -269,6 +329,10 @@ void AddWordDialog::build(double beats) {
     }
 
     outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
+    Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
+        if (check_spins(this) && (!beats_ || check_range(this, beats_, "Beats", kShortestBeats, HUGE_VAL, false)))
+            e.Skip();
+    }, wxID_OK);
     ok_ = wxDynamicCast(FindWindow(wxID_OK), wxButton);
     if (ok_) ok_->Disable();
     SetSizerAndFit(outer);
@@ -482,7 +546,7 @@ void AddWordDialog::show_count() {
 double AddWordDialog::value_beats() const {
     double v;
     if (!beats_ || !read_number(beats_->GetValue(), &v)) return kDefaultBeats;
-    return std::max(0.05, v);
+    return std::max(kShortestBeats, v);
 }
 
 void AddWordDialog::build_rows(int select) {
@@ -1014,6 +1078,18 @@ bool control_reaches(const std::string &key, int voice) {
     return false;
 }
 
+wxString range_said(const wxString &name, double lo, double hi, const wxString &typed, bool whole) {
+    bool up = std::isinf(hi);
+    wxString range = name + (up ? " is " + W(fmt_g(lo)) + " or more"
+                                : " goes from " + W(fmt_g(lo)) + " to " + W(fmt_g(hi)));
+    long n = 0;
+    double v = 0;
+    bool number = whole ? typed.ToLong(&n) : typed.ToCDouble(&v);
+    if (whole) v = double(n);
+    if (!number) return range + "; type a " + (whole ? "whole " : "") + "number" + (up ? "." : " in that range.");
+    return range + ", so " + typed + " is too " + (v < lo ? "low." : "high.");
+}
+
 std::string short_voice_name(const std::string &name, const std::string &engine) {
     // the engine's name, or its first word: "GM" of "GM Soundbank"
     for (std::string prefix : {engine, engine.substr(0, engine.find(' '))}) {
@@ -1100,7 +1176,9 @@ NoteDialog::NoteDialog(wxWindow *parent, Studio *studio, const Note *note, const
 }
 
 void NoteDialog::on_ok(wxCommandEvent &evt) {
-    if (check_range(this, bend_start_, "Bend at start", -kMaxBend, kMaxBend, true) &&
+    if (check_pitch() && check_beats() &&
+        (!hold_->IsEnabled() || check_range(this, hold_, "Sounds for", 0.01, HUGE_VAL, true)) &&
+        check_range(this, bend_start_, "Bend at start", -kMaxBend, kMaxBend, true) &&
         check_range(this, bend_end_, "Bend at end", -kMaxBend, kMaxBend, true) &&
         check_range(this, mod_start_, "Mod at start", 0, 127, true) &&
         check_range(this, mod_end_, "Mod at end", 0, 127, true) &&
@@ -1161,6 +1239,51 @@ void NoteDialog::on_controls(wxCommandEvent &) {
     studio_->say(W(said.empty() ? std::string("no controls") : said));
 }
 
+//: Whether the pitch, or each pitch of a chord, is a name or a MIDI number
+//: from 0 to 127; if not, as check_range.
+bool NoteDialog::check_pitch() {
+    wxStringTokenizer tok(pitch_->GetValue(), " ,\t", wxTOKEN_STRTOK);
+    wxString said = tok.HasMoreTokens() ? wxString() : wxString("Pitch is a name like C4, or a MIDI number.");
+    while (said.empty() && tok.HasMoreTokens()) {
+        wxString t = tok.GetNextToken();
+        int p = 0;
+        try {
+            p = parse_pitch(U(t));
+        } catch (...) {
+            said = t + " is not a pitch: type a name like C4, or a MIDI number.";
+            break;
+        }
+        if (p < 0 || p > 127)
+            said = "Pitch goes from " + W(pitch_name(0)) + " to " + W(pitch_name(127)) +
+                   ", MIDI numbers 0 to 127, so " + t + " is too " + (p < 0 ? "low." : "high.");
+        // only an instrument plays a chord
+        if (!played_) break;
+    }
+    if (said.empty()) return true;
+    wxMessageBox(said, GetTitle(), wxOK | wxICON_ERROR, this);
+    pitch_->SetFocus();
+    pitch_->SelectAll();
+    return false;
+}
+
+//: Whether the beats are a number from kShortestBeats up, or 0 for an
+//: instrument's note that sounds for a while, a chord's; if not, as
+//: check_range.
+bool NoteDialog::check_beats() {
+    double b = -1, h = 0;
+    if (played_ && read_number(beats_->GetValue(), &b) && b == 0 && read_number(hold_->GetValue(), &h) && h > 0)
+        return true;
+    if (b == 0 && played_) {
+        wxMessageBox("A note of 0 beats is played with the next one, as a chord, so it needs Sounds for: the beats "
+                     "it is held.",
+                     GetTitle(), wxOK | wxICON_ERROR, this);
+        hold_->SetFocus();
+        hold_->SelectAll();
+        return false;
+    }
+    return check_range(this, beats_, "Beats", kShortestBeats, HUGE_VAL, false);
+}
+
 int NoteDialog::value_pitch() const {
     std::vector<int> all = pitches();
     return all.empty() ? kDefaultPitch : all.front();
@@ -1188,7 +1311,7 @@ Note NoteDialog::result() {
     double b, h;
     note_.hold = played_ && read_number(hold_->GetValue(), &h) && h > 0 ? std::max(0.01, h) : 0.0;
     // 0 beats only for a note that sounds, as a chord's do
-    if (read_number(beats_->GetValue(), &b)) note_.beats = b <= 0 && note_.hold > 0 ? 0.0 : std::max(0.05, b);
+    if (read_number(beats_->GetValue(), &b)) note_.beats = b <= 0 && note_.hold > 0 ? 0.0 : std::max(kShortestBeats, b);
     if (std::fabs(note_.hold - note_.beats) < 1e-9) note_.hold = 0;
     note_.bend = with_ends(note_.bend, read_bend(bend_start_->GetValue()), read_bend(bend_end_->GetValue()));
     auto wheel = [](std::optional<double> v) -> std::optional<double> {
@@ -1204,11 +1327,6 @@ Note NoteDialog::result() {
 // -- SongSettingsDialog ------------------------------------------------------------------
 
 namespace {
-wxSpinCtrl *spin(wxWindow *parent, int lo, int hi, int value, int width) {
-    return new wxSpinCtrl(parent, wxID_ANY, "", wxDefaultPosition, wxSize(width, -1), wxSP_ARROW_KEYS, lo,
-                          hi, value);
-}
-
 //: the song's end as bar and beat, "12 1"; empty when it has none
 std::string end_text(double end, const Meter &meter) {
     if (end <= 0) return "";
@@ -1230,40 +1348,85 @@ double parse_end(const wxString &text, const Meter &meter) {
     beat = std::max(1.0, beat);
     return meter.position(int(std::floor(bar)), beat);
 }
+
+//: Whether `field` holds a song end parse_end takes as it is, or is blank;
+//: if not, as check_range.
+bool check_end(wxDialog *d, wxTextCtrl *field) {
+    wxString t = field->GetValue();
+    t.Replace(":", " ");
+    t.Trim(true).Trim(false);
+    wxString rest;
+    long bar = 0;
+    double beat = 1;
+    bool fine = t.empty() || (t.BeforeFirst(' ', &rest).ToLong(&bar) && bar >= 1 &&
+                              (rest.Trim(false).empty() || (read_number(rest, &beat) && beat >= 1)));
+    if (fine) return true;
+    wxMessageBox("Song end is a bar and a beat in it, as 12 1 or 12: the bar a whole number from 1 up, the beat "
+                 "from 1 up.",
+                 d->GetTitle(), wxOK | wxICON_ERROR, d);
+    field->SetFocus();
+    field->SelectAll();
+    return false;
+}
 }  // namespace
 
 // -- PantheraDialog --------------------------------------------------------------
 
-// -- CloseRestsDialog --------------------------------------------------------------------
+// -- ImportSettingsDialog ----------------------------------------------------------------
 
-CloseRestsDialog::CloseRestsDialog(wxWindow *parent, bool on, double beats, bool in_words)
-    : wxDialog(parent, wxID_ANY, "Close short rests"), was_(beats) {
+ImportSettingsDialog::ImportSettingsDialog(wxWindow *parent, const Settings &settings)
+    : wxDialog(parent, wxID_ANY, "Import settings"), was_(settings.close_rests_beats) {
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
     on_ = new wxCheckBox(this, wxID_ANY, "&Close short rests when importing MIDI");
-    on_->SetValue(on);
+    on_->SetValue(settings.close_rests);
     on_->SetToolTip("A MIDI file often leaves a little gap between two notes. With this on, a rest between two "
                     "notes no longer than the length below is taken out and the note before it held on, so the "
                     "line is sung legato. A VocalWriter song is made for VocalWriter already and keeps its "
                     "rests.");
     outer->Add(on_, 0, wxALL, 6);
-    beats_ = new wxTextCtrl(this, wxID_ANY, W(fmt_g(beats)), wxDefaultPosition, wxSize(80, -1));
+    beats_ = new wxTextCtrl(this, wxID_ANY, W(fmt_g(settings.close_rests_beats)), wxDefaultPosition, wxSize(80, -1));
     labelled(this, outer, "Longest rest to close", beats_, 0, "in beats; 0.25 is a sixteenth note");
-    enable_labelled(beats_, on);
+    enable_labelled(beats_, settings.close_rests);
     on_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &) { enable_labelled(beats_, on_->GetValue()); });
     // whatever the length, and with the box above ticked or not
     words_ = new wxCheckBox(this, wxID_ANY, "Always close a rest in the &middle of a word");
-    words_->SetValue(in_words);
+    words_->SetValue(settings.close_word_rests);
     words_->SetToolTip("A rest between two syllables of one word, as \"al-\" and \"right\" with a gap between "
                        "them, is taken out however long it is, the syllable before it held on.");
     outer->Add(words_, 0, wxALL, 6);
+    // each of these has its own key in the main window as well
+    velocities_ = new wxCheckBox(this, wxID_ANY, K("Remove note &velocities from sung tracks (Ctrl+Shift+E)"));
+    velocities_->SetValue(settings.remove_note_velocities);
+    velocities_->SetToolTip("The sung parts of a MIDI file keep the track's velocity alone.");
+    outer->Add(velocities_, 0, wxALL, 6);
+    volumes_ = new wxCheckBox(this, wxID_ANY, K("Remove v&olume changes from sung tracks (Ctrl+Shift+L)"));
+    volumes_->SetValue(settings.remove_volume_changes);
+    volumes_->SetToolTip("The sung parts of a MIDI file keep the track's volume alone, without the swells on "
+                         "their notes.");
+    outer->Add(volumes_, 0, wxALL, 6);
+    held_ = new wxCheckBox(this, wxID_ANY,
+                           K("Sing a vowel &held over several notes on its first sound, on import and in Add word "
+                             "(Ctrl+Shift+D)"));
+    held_->SetValue(settings.plain_held_vowels);
+    held_->SetToolTip("The vowel's whole sound on the last note alone: \"day\" over three notes is d EH, EH, EY "
+                      "rather than d EY, EY, EY; YU on the first alone, \"few\" as f YU, UW, UW.");
+    outer->Add(held_, 0, wxALL, 6);
     outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
+    Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
+        if (!beats_->IsEnabled() || check_range(this, beats_, "Longest rest to close", 0.01, HUGE_VAL, false)) e.Skip();
+    }, wxID_OK);
     SetSizerAndFit(outer);
     on_->SetFocus();
 }
 
-double CloseRestsDialog::beats() const {
+void ImportSettingsDialog::apply(Settings &settings) const {
     double v = 0;
-    return read_number(beats_->GetValue(), &v) && v > 0 ? v : was_;
+    settings.close_rests = on_->GetValue();
+    settings.close_rests_beats = read_number(beats_->GetValue(), &v) && v > 0 ? v : was_;
+    settings.close_word_rests = words_->GetValue();
+    settings.remove_note_velocities = velocities_->GetValue();
+    settings.remove_volume_changes = volumes_->GetValue();
+    settings.plain_held_vowels = held_->GetValue();
 }
 
 PantheraDialog::PantheraDialog(wxWindow *parent, const std::string &folder)
@@ -1331,7 +1494,8 @@ SoundbankDialog::SoundbankDialog(wxWindow *parent, const std::vector<SoundFontFi
         default_ = i > 0 && size_t(i) <= fonts_.size() ? fonts_[size_t(i - 1)].path : std::string();
     });
     labelled(this, outer, "&Default soundbank", bank_, 0,
-             "plays the parts of an imported MIDI file or VocalWriter song that are not sung");
+             "plays the parts of an imported MIDI file that are not sung; a VocalWriter song's instruments are "
+             "always played by the GM Soundbank");
     outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
     fill(fonts_.empty() ? -1 : 0);
     SetSizerAndFit(outer);
@@ -1500,7 +1664,9 @@ LyricTrackDialog::LyricTrackDialog(wxWindow *parent, const wxArrayString &parts)
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
     wxStaticText *about = new wxStaticText(this, wxID_ANY,
                                            "The lyrics in this file could belong to any of these tracks. Which "
-                                           "track are they sung on? That track is the one that sings.");
+                                           "track are they sung on? That track is the one that sings. If much of "
+                                           "them falls outside its notes, you are asked next which track sings "
+                                           "the rest.");
     about->Wrap(380);
     outer->Add(about, 0, wxALL, 8);
     choice_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxSize(300, -1), parts);
@@ -1508,6 +1674,22 @@ LyricTrackDialog::LyricTrackDialog(wxWindow *parent, const wxArrayString &parts)
     outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
     SetSizerAndFit(outer);
     // the first chosen, so a screen reader has a track to read, not a blank
+    if (!parts.empty()) choice_->SetSelection(0);
+    choice_->SetFocus();
+}
+
+LyricRestDialog::LyricRestDialog(wxWindow *parent, const wxString &about, const wxArrayString &parts)
+    : wxDialog(parent, wxID_ANY, "Import MIDI") {
+    wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
+    wxStaticText *text = new wxStaticText(this, wxID_ANY, about);
+    text->Wrap(380);
+    outer->Add(text, 0, wxALL, 8);
+    choice_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxSize(300, -1), parts);
+    labelled(this, outer, "Track for the rest of the lyrics", choice_, 1);
+    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
+    // Cancel goes on with the import, the rest of the lyrics where they are
+    if (wxWindow *none = FindWindow(wxID_CANCEL)) none->SetLabel("&None");
+    SetSizerAndFit(outer);
     if (!parts.empty()) choice_->SetSelection(0);
     choice_->SetFocus();
 }
@@ -1600,6 +1782,9 @@ SongSettingsDialog::SongSettingsDialog(wxWindow *parent, const Song &song, bool 
         voice_ctrls_.push_back({&c[i], s});
     }
     outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
+    Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
+        if (check_spin(this, tempo_) && check_sig(this, sig_) && check_end(this, end_) && check_spins(this)) e.Skip();
+    }, wxID_OK);
     SetSizerAndFit(outer);
     tempo_->SetFocus();
 }
@@ -1938,6 +2123,7 @@ TrackDialog::TrackDialog(wxWindow *parent, Studio *studio, const Track &track)
     sync_velocity();
 
     outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
+    Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) { if (check_spins(this)) e.Skip(); }, wxID_OK);
     SetSizerAndFit(outer);
     name_->SetFocus();
     // selected, so what is typed replaces the name, as in a field tabbed to
@@ -2109,7 +2295,7 @@ void BackingDialog::on_ok(wxCommandEvent &evt) {
                      "Backing track", wxOK | wxICON_ERROR, this);
         start_->SetFocus();
         start_->SelectAll();
-    } else {
+    } else if (check_spins(this)) {
         evt.Skip();
     }
 }

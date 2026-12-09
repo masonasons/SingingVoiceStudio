@@ -58,9 +58,9 @@ struct Settings {
     std::string export_format = ".wav";
     //: the SoundFonts loaded in the Soundbank manager
     std::vector<SoundFontFile> soundfonts;
-    //: what plays the parts of an imported MIDI file or VocalWriter song that
-    //: are not sung: the path of one of `soundfonts`, or empty for the GM
-    //: Soundbank
+    //: what plays the parts of an imported MIDI file that are not sung: the
+    //: path of one of `soundfonts`, or empty for the GM Soundbank. A
+    //: VocalWriter song's instruments are always the GM Soundbank's.
     std::string default_soundbank;
 };
 
