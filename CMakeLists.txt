@@ -145,10 +145,17 @@ else()
   if(NOT WX_CONFIG)
     message(FATAL_ERROR "wx-config not found: run scripts/build_mac.sh, which builds wxWidgets")
   endif()
-  execute_process(COMMAND ${WX_CONFIG} --static=yes --cxxflags
-                  OUTPUT_VARIABLE WX_CXXFLAGS OUTPUT_STRIP_TRAILING_WHITESPACE)
-  execute_process(COMMAND ${WX_CONFIG} --static=yes --libs core,base
-                  OUTPUT_VARIABLE WX_LIBS OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(APPLE)
+    execute_process(COMMAND ${WX_CONFIG} --static=yes --cxxflags
+                    OUTPUT_VARIABLE WX_CXXFLAGS OUTPUT_STRIP_TRAILING_WHITESPACE)
+    execute_process(COMMAND ${WX_CONFIG} --static=yes --libs core,base
+                    OUTPUT_VARIABLE WX_LIBS OUTPUT_STRIP_TRAILING_WHITESPACE)
+  else()
+    execute_process(COMMAND ${WX_CONFIG} --cxxflags
+                    OUTPUT_VARIABLE WX_CXXFLAGS OUTPUT_STRIP_TRAILING_WHITESPACE)
+    execute_process(COMMAND ${WX_CONFIG} --libs core,base
+                    OUTPUT_VARIABLE WX_LIBS OUTPUT_STRIP_TRAILING_WHITESPACE)
+  endif()
   separate_arguments(WX_CXXFLAGS UNIX_COMMAND "${WX_CXXFLAGS}")
   separate_arguments(WX_LIBS_SPLIT UNIX_COMMAND "${WX_LIBS}")
   # "-framework X" is one argument to the linker, not two
@@ -227,6 +234,9 @@ if(WIN32)
 elseif(APPLE)
   target_link_libraries(svs_core PUBLIC "-framework CoreAudio" "-framework AudioToolbox"
                         "-framework CoreFoundation" "-framework Foundation")
+elseif(UNIX)
+  find_package(Threads REQUIRED)
+  target_link_libraries(svs_core PUBLIC ${CMAKE_DL_LIBS} Threads::Threads m)
 endif()
 
 set(APP_SOURCES
@@ -242,6 +252,8 @@ if(APPLE)
   list(APPEND APP_SOURCES src/app/announce_mac.mm)
 else()
   list(APPEND APP_SOURCES src/app/announce.cpp)
+endif()
+if(WIN32)
   # the manifest for the common controls (v6) and DPI awareness: see app.rc
   enable_language(RC)
   list(APPEND APP_SOURCES src/app/app.rc)
@@ -287,6 +299,12 @@ function(svs_executable name console)
     target_link_libraries(${name} PRIVATE "-framework AppKit")
     # a release keeps no debug map or local symbols in the executable
     target_link_options(${name} PRIVATE $<$<CONFIG:Release>:-Wl,-S> $<$<CONFIG:Release>:-Wl,-x>)
+    if(console)
+      target_compile_definitions(${name} PRIVATE SVS_CONSOLE=1)
+    endif()
+  elseif(UNIX)
+    target_compile_options(${name} PRIVATE ${WX_CXXFLAGS})
+    target_link_libraries(${name} PRIVATE svs_core ${WX_LIBS})
     if(console)
       target_compile_definitions(${name} PRIVATE SVS_CONSOLE=1)
     endif()
