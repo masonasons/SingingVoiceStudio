@@ -31,7 +31,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 set(SVS_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
-set(SVS_VERSION "1.9")
+set(SVS_VERSION "1.10")
 # where Help > Check for updates asks for the newest release (src/app/update.h)
 set(SVS_UPDATE_REPO "masonasons/SingingVoiceStudio" CACHE STRING "the GitHub repository whose releases are checked for updates")
 
