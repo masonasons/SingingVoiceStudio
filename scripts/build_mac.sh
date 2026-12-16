@@ -87,7 +87,10 @@ done
 # -- 1. wxWidgets, statically, once per pin ---------------------------------------
 [ -n "$WX_COMMIT" ] || die "no wxWidgets GIT_TAG commit found in CMakeLists.txt"
 WX=$ROOT/build-deps/wx
-if [ ! -x "$WX/bin/wx-config" ] || [ "$(cat "$WX/.commit" 2>/dev/null)" != "$WX_COMMIT" ]; then
+# the commit and how it is configured: a wxWidgets built before the updater
+# has no web requests, and is built again
+WX_KEY="$WX_COMMIT webrequest"
+if [ ! -x "$WX/bin/wx-config" ] || [ "$(cat "$WX/.commit" 2>/dev/null)" != "$WX_KEY" ]; then
     say "building wxWidgets $WX_COMMIT (master) into build-deps/wx"
     mkdir -p "$ROOT/build-deps"
     cd "$ROOT/build-deps"
@@ -99,17 +102,19 @@ if [ ! -x "$WX/bin/wx-config" ] || [ "$(cat "$WX/.commit" 2>/dev/null)" != "$WX_
     # pcre, png, zlib, expat and the rest are submodules in a checkout
     git -C wxWidgets submodule update -q --init --recursive || die "could not fetch wxWidgets' submodules"
     rm -rf wx-build "$WX" && mkdir -p wx-build && cd wx-build
-    # only what the program uses, every library built in, nothing from Homebrew
+    # only what the program uses, every library built in, nothing from Homebrew;
+    # the updater's web requests go through the system's NSURLSession
     "../wxWidgets/configure" --prefix="$WX" --disable-shared \
         --with-osx_cocoa --with-macosx-version-min=$MIN --disable-sys-libs \
         --with-libpng=builtin --with-libjpeg=builtin --with-libtiff=builtin --with-zlib=builtin \
         --with-expat=builtin --with-regex=builtin --without-liblzma \
+        --enable-webrequest --without-libcurl \
         --disable-webview --disable-mediactrl --disable-stc --disable-html --disable-richtext \
         --disable-propgrid --disable-ribbon --disable-aui --disable-xrc --disable-debug \
         --disable-tests > configure.log 2>&1 || die "wxWidgets did not configure: see build-deps/wx-build/configure.log"
     make -j"$(sysctl -n hw.ncpu)" > make.log 2>&1 || die "wxWidgets did not build: see build-deps/wx-build/make.log"
     make install > install.log 2>&1
-    echo "$WX_COMMIT" > "$WX/.commit"
+    echo "$WX_KEY" > "$WX/.commit"
     cd "$ROOT"
 fi
 

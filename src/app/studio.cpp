@@ -50,7 +50,7 @@ enum {
     ID_EXPORT_MIDI, ID_ADD_WORD_EXISTING, ID_OCTAVE_INSTRUMENTS, ID_ADD_TEXT,
     ID_TRACK_TRANSPOSE_UP, ID_TRACK_TRANSPOSE_DOWN, ID_TRACK_OCTAVE_UP, ID_TRACK_OCTAVE_DOWN, ID_SOUNDBANKS,
     ID_NOTE_TO_REST, ID_TRACK_LOUDER, ID_TRACK_QUIETER, ID_TRACK_PAN_LEFT, ID_TRACK_PAN_RIGHT,
-    ID_SHOW_UNFINISHED, ID_TRACK_CUT, ID_TRACK_COPY, ID_TRACK_PASTE,
+    ID_SHOW_UNFINISHED, ID_TRACK_CUT, ID_TRACK_COPY, ID_TRACK_PASTE, ID_CHECK_UPDATES, ID_CHECK_UPDATES_AT_START,
 };
 
 //: A beat is a quarter note, so a sixteenth is a quarter of a beat: the step
@@ -247,6 +247,15 @@ Studio::Studio(const std::string &path)
         p.swap(outside_waiting_);
         open_from_outside(p);
     });
+    UpdateHooks hooks;
+    hooks.say = [this](const wxString &text) { say(text); };
+    hooks.busy = [this] { return dialog_open(); };
+    hooks.may_close = [this] { return may_discard("Close it and update"); };
+    hooks.quit = [this] { Close(true); };
+    updater_ = std::make_unique<Updater>(this, hooks);
+    // answered in the background; a newer version is offered once no
+    // dialog, the recovered song's question included, is in front
+    if (settings_.check_updates) CallAfter([this] { updater_->check(false); });
     if (!path.empty()) {
         // a song named on the command line, or opened from the desktop
         std::string p = path;
@@ -481,6 +490,9 @@ void Studio::build_menu() {
 
     wxMenu *help = new wxMenu();
     help->Append(ID_KEYS, K("&Keys\tF1"), "List every shortcut");
+    help->AppendSeparator();
+    help->Append(ID_CHECK_UPDATES, "Check for &updates...",
+                 "Ask GitHub whether a newer Singing Voice Studio is out, and install it if you want it");
 
     wxMenu *edit = new wxMenu();
     mi_undo_ = edit->Append(wxID_UNDO, K("&Undo\tCtrl+Z"), "Undo the last song edit");
@@ -525,6 +537,10 @@ void Studio::build_menu() {
         "Offer Miles, Ellen1, Kae1, Sonny1, Ed1 and Cellos, which VocalWriter never finished, in the track "
         "settings and controllers too");
     mi_show_unfinished_->Check(settings_.show_unfinished_voices);
+    mi_check_updates_ = prefs->AppendCheckItem(ID_CHECK_UPDATES_AT_START, "Check for updates at s&tartup",
+                                               "Ask GitHub for a newer Singing Voice Studio whenever the program "
+                                               "starts, and offer it if there is one");
+    mi_check_updates_->Check(settings_.check_updates);
     prefs->Append(ID_PANTHERA, K("Panthera &folder..."), "Where to find Panthera, for the MacinTalk voices");
     prefs->Append(ID_SOUNDBANKS, K("Sound&bank manager...\tCtrl+Shift+K"),
                   "Load SoundFonts to play with, and choose what plays the parts of an imported song that are not sung");
@@ -601,6 +617,8 @@ void Studio::build_menu() {
     on(ID_OCTAVE_INSTRUMENTS, &Studio::on_octave_instruments);
     on(ID_FOLLOW, &Studio::on_follow);
     on(ID_SHOW_UNFINISHED, &Studio::on_show_unfinished);
+    on(ID_CHECK_UPDATES_AT_START, &Studio::on_check_updates_at_start);
+    Bind(wxEVT_MENU, [this](wxCommandEvent &) { updater_->check(true); }, ID_CHECK_UPDATES);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { Close(); }, wxID_EXIT);
 }
 
@@ -833,6 +851,18 @@ void Studio::on_show_unfinished(wxCommandEvent &) {
     say(wxString(on ? "VocalWriter's unfinished voices, Miles, Ellen1, Kae1, Sonny1, Ed1 and Cellos, are offered "
                       "with the others"
                     : "VocalWriter's unfinished voices are hidden") +
+        (kept ? "" : ", for this sitting only: the settings file could not be written"));
+}
+
+//: A setting of the program too: whether GitHub is asked for a newer
+//: release whenever the program starts. Help > Check for updates asks
+//: either way.
+void Studio::on_check_updates_at_start(wxCommandEvent &) {
+    bool on = mi_check_updates_->IsChecked();
+    settings_.check_updates = on;
+    bool kept = save_settings(settings_);
+    say(wxString(on ? "a newer version is looked for whenever the program starts"
+                    : "updates are looked for only from the Help menu") +
         (kept ? "" : ", for this sitting only: the settings file could not be written"));
 }
 

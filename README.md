@@ -517,6 +517,22 @@ MacinTalk generation whose files are not there while another's are; Messages
 says what is missing when the program starts. A track already sung by such a
 voice keeps it, marked "(not installed)", and says why when it is played.
 
+## Updates
+
+The program updates itself the way FastPlay does. When it starts it asks
+GitHub for the newest release, and if that is newer it offers it, in a window
+of what is new in it. Update now downloads it, with a progress window, and
+unpacks it beside the program in the temporary folder; then the program
+closes (asking first about a song with unsaved changes), a small script puts
+the new version where the old one was, and the new one opens. On Windows that
+is the release's zip, copied over the program's folder; on a Mac, the app from
+the release's disk image, put in place of the one running.
+
+Help > Check for updates asks at any time and says what it found either way.
+Settings > Check for updates at startup turns the check at starting off. Where
+the program cannot write to its own folder, or on a system with no release,
+it offers the download or the release's page in the browser instead.
+
 ## Build
 
 msys2's mingw64 GCC, CMake and Ninja. wxWidgets is fetched from GitHub and built
@@ -616,6 +632,14 @@ notarized when the repository has the signing secrets listed at the top of the
 workflow, and is otherwise signed ad hoc. Run by hand, from the Actions tab, the
 workflow builds both and keeps them as the run's artifacts without releasing.
 
+The updater (`src/app/update.cpp`) compares `SVS_VERSION` with the newest
+release's tag and looks among its files for `SingingVoiceStudio-<version>.zip`
+(one `SingingVoiceStudio` folder inside) and
+`SingingVoiceStudio-<version>-macos-<arch>.dmg` (with `Singing Voice
+Studio.app` at its top), the names and layout the workflow gives them, so
+those must not change without changing it. A fork can point it at its own
+releases with `-DSVS_UPDATE_REPO=owner/repository`.
+
 ## The keys
 
 As VocalWriter Studio's, plus a few. F1 lists them all in a window. On a Mac read Cmd for
@@ -689,7 +713,8 @@ svs --pronounce daisy bicycle
 src/app/       the window, the dialogs, the command line (studio.cpp is VocalWriter
                Studio's app/studio.py, method for method; widgets.h is the list
                that is wxListCtrl on Windows and a native table on macOS;
-               announce.cpp and announce_mac.mm speak to the screen reader)
+               announce.cpp and announce_mac.mm speak to the screen reader;
+               update.cpp finds, downloads and installs a newer release)
 src/core/      the song, projects, MIDI import, phonology, settings and recovery
 src/audio/     the mixer (VocalWriter Studio's ppc/engine.py), WAV, FLAC and Ogg Vorbis
                files (encode.cpp), the player

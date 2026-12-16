@@ -22,6 +22,7 @@
 
 class wxProgressDialog;
 
+#include "app/update.h"
 #include "app/widgets.h"
 #include "app/worker.h"
 #include "audio/mixer.h"
@@ -229,6 +230,7 @@ private:
     void on_plain_held(wxCommandEvent &);
     void on_octave_instruments(wxCommandEvent &);
     void on_show_unfinished(wxCommandEvent &);
+    void on_check_updates_at_start(wxCommandEvent &);
     void on_follow(wxCommandEvent &);
     void follow();
     void preview_note(int i);
@@ -333,6 +335,8 @@ private:
     int preview_row_ = -1;
     std::unique_ptr<Worker> worker_;
     std::shared_ptr<Mixer> mixer_;
+    //: Help > Check for updates, and the check at starting
+    std::unique_ptr<Updater> updater_;
     std::vector<Entry> undo_, redo_;
     std::string saved_;      // the fingerprint of the song as last saved
 
@@ -353,6 +357,7 @@ private:
     wxMenuItem *mi_octave_instruments_ = nullptr;
     wxMenuItem *mi_follow_ = nullptr;
     wxMenuItem *mi_show_unfinished_ = nullptr;
+    wxMenuItem *mi_check_updates_ = nullptr;
     wxMenuItem *mi_undo_ = nullptr;
     wxMenuItem *mi_redo_ = nullptr;
     bool relabel_pending_ = false;

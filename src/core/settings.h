@@ -54,6 +54,9 @@ struct Settings {
     //: the voices VocalWriter never finished are offered to choose as well
     //: (is_unfinished_vocalwriter_voice)
     bool show_unfinished_voices = false;
+    //: GitHub is asked for a newer release when the program starts
+    //: (app/update.h)
+    bool check_updates = true;
     //: what Export audio or Export tracks wrote last: ".wav", ".flac" or ".ogg"
     std::string export_format = ".wav";
     //: the SoundFonts loaded in the Soundbank manager
