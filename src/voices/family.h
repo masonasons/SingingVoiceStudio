@@ -16,7 +16,8 @@
 //     7000 -   7999   Prose 2000
 //     8000 -   8999   TruVoice, the Prose 2000's descendant, beside it
 //     9000 -   9999   SharpVox
-//    10000 -  99999   kept for engines still to come that sing
+//    10000 -  10999   TGSpeechBox
+//    11000 -  99999   kept for engines still to come that sing
 //   100000 - 100999   the GM Soundbank: VocalWriter's own General MIDI
 //                     instruments (GMBank), 100000 + the GM program, and
 //                     100128 the drum kit
@@ -52,6 +53,7 @@ enum : int {
     kProseBase = 7000,
     kTruVoiceBase = 8000,
     kSharpVoxBase = 9000,
+    kTgSpeechBoxBase = 10000,
     kGmBase = 100000,
     kSoundFontBase = 101000,
     kFamilySpan = 1000,
@@ -163,6 +165,7 @@ std::unique_ptr<Family> make_bestspeech_family();
 std::unique_ptr<Family> make_eloquence_family();
 std::unique_ptr<Family> make_prose_family();
 std::unique_ptr<Family> make_truvoice_family();
+std::unique_ptr<Family> make_tgspeechbox_family();
 std::unique_ptr<Family> make_gm_family();
 
 //: Where Panthera is, as the user has named it in the settings: NVDA's

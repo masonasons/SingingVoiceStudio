@@ -16,6 +16,13 @@ It does not cover the synthesisers, which carry their own licences:
                                          (github.com/KamiKitsune420/ms-sam-mike-mary-decomp), MIT
     third_party/SharpVoxTTS/             SharpVox TTS (github.com/dectalk/SharpVoxTTS), MIT;
                                          compiled into the program
+    third_party/TGSpeechBox/             TGSpeechBox (github.com/tgeczy/TGSpeechBox), MIT,
+                                         Copyright (c) 2014 NV Access Limited and
+                                         Copyright (c) 2025-2026 Tamas Geczy; a fork of NV
+                                         Access's NV Speech Player, which they let it
+                                         license so (see its readme.md); its synthesiser, its
+                                         phoneme rules and its US English are compiled into
+                                         the program, and none of its GPL parts
     third_party/openbst/                 openbst, the BeSTspeech reimplementation
                                          (github.com/Mudb0y/openbst), MIT; compiled into the
                                          program with the 1995 English build's tables,

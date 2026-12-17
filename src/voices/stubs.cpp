@@ -100,6 +100,15 @@ std::unique_ptr<Family> make_truvoice_family() {
 }
 #endif
 
+#ifndef SVS_HAVE_TGSPEECHBOX
+std::unique_ptr<Family> make_tgspeechbox_family() {
+    const char *names[] = {"Adam", "Benjamin", "Caleb", "David", "Robert", "Beth", "Bobby"};
+    std::vector<VoiceEntry> v;
+    for (int i = 0; i < 7; ++i) v.push_back({kTgSpeechBoxBase + i, std::string("TGSpeechBox ") + names[i]});
+    return std::make_unique<Absent>("TGSpeechBox", v);
+}
+#endif
+
 #ifndef SVS_HAVE_MICROSOFT
 std::unique_ptr<Family> make_microsoft_family() {
     const char *names[] = {"Sam", "Mike", "Mary"};
