@@ -296,6 +296,8 @@ private:
     void imported_words(std::vector<ImportedPart> parts,
                         const std::map<std::string, std::vector<std::string>> &found, size_t pending);
     void on_close(wxCloseEvent &evt);
+    void place_window();
+    void keep_window();
 
     Song song_;
     int current_ = 0;
@@ -316,7 +318,13 @@ private:
     std::string outside_waiting_;
     bool dirty_ = false;
     Settings settings_;
-    wxTimer preview_timer_, recovery_timer_, follow_timer_, export_timer_;
+    wxTimer preview_timer_, recovery_timer_, follow_timer_, export_timer_, window_timer_;
+    //: the size the window opened at, which is nobody's choice until it changes
+    wxSize opened_at_;
+#ifdef __WXGTK__
+    //: it opened maximized, and has not had its own size yet
+    bool first_restore_ = false;
+#endif
     //: an export's progress window, while there is one, and its Cancel
     wxProgressDialog *exporting_ = nullptr;
     std::shared_ptr<std::atomic<bool>> export_cancel_;

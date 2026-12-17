@@ -88,6 +88,17 @@ Settings load_settings() {
         }
     if (doc.contains("default_soundbank") && doc["default_soundbank"].is_string())
         s.default_soundbank = doc["default_soundbank"].get<std::string>();
+    if (doc.contains("window_maximized") && doc["window_maximized"].is_boolean())
+        s.window_maximized = doc["window_maximized"].get<bool>();
+    if (doc.contains("window_size") && doc["window_size"].is_array() && doc["window_size"].size() == 2 &&
+        doc["window_size"][0].is_number_integer() && doc["window_size"][1].is_number_integer()) {
+        long long w = doc["window_size"][0].get<long long>(), h = doc["window_size"][1].get<long long>();
+        // one that could be a window's; the screen it opens on has its say too
+        if (w >= 200 && h >= 150 && w <= 30000 && h <= 30000) {
+            s.window_width = int(w);
+            s.window_height = int(h);
+        }
+    }
     return s;
 }
 
@@ -112,6 +123,8 @@ bool save_settings(const Settings &s) {
     for (const SoundFontFile &f : s.soundfonts) fonts.push_back({{"path", f.path}, {"slot", f.slot}});
     doc["soundfonts"] = fonts;
     if (!s.default_soundbank.empty()) doc["default_soundbank"] = s.default_soundbank;
+    doc["window_maximized"] = s.window_maximized;
+    if (s.window_width > 0 && s.window_height > 0) doc["window_size"] = {s.window_width, s.window_height};
     return write_text(in_folder("settings.json"), doc.dump(1) + "\n");
 }
 

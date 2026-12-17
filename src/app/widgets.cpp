@@ -2,9 +2,11 @@
 
 #include <algorithm>
 
-#ifdef __WXMSW__
+#if defined(__WXMSW__)
 #include <windows.h>
 #include <commctrl.h>
+#elif defined(__WXGTK__)
+#include <gtk/gtk.h>
 #endif
 
 namespace svs {
@@ -37,6 +39,55 @@ wxString K(const char *label) {
     swap("Alt", "Option");
     return W(head + tail);
 }
+
+#ifdef __WXGTK__
+// wx makes a window some time before it shows it, and the place it was given
+// may not have reached it by then: it opens in the corner more often than not.
+// So it is put there as it is made.
+static void place_as_made(GtkWidget *widget, wxTopLevelWindow *window) {
+    wxPoint at = window->GetPosition();
+    gdk_window_move(gtk_widget_get_window(widget), at.x, at.y);
+}
+
+// One that opens maximized has never had its own size on the screen, and goes
+// back to next to none. The first time it does, it is given the size and the
+// middle of the screen it would have opened with.
+struct FirstRestore {
+    wxTopLevelWindow *window;
+    wxSize size;
+};
+
+static gboolean first_restored(GtkWidget *widget, GdkEventWindowState *evt, FirstRestore *first) {
+    if (!(evt->changed_mask & GDK_WINDOW_STATE_MAXIMIZED) || (evt->new_window_state & GDK_WINDOW_STATE_MAXIMIZED))
+        return FALSE;
+    wxTopLevelWindow *window = first->window;
+    wxSize size = first->size;
+    window->CallAfter([window, size] {
+        if (window->IsMaximized()) return;
+        window->SetSize(size);
+        window->Centre();
+        // said again to GTK, as wx says nothing when it believes it is there
+        gtk_window_move(GTK_WINDOW(window->GetHandle()), window->GetPosition().x, window->GetPosition().y);
+    });
+    g_signal_handlers_disconnect_by_data(widget, first);   // and frees it
+    return FALSE;
+}
+
+void open_as_put(wxTopLevelWindow *window, bool maximized) {
+    GtkWidget *widget = window->GetHandle();
+    g_signal_connect_after(widget, "realize", G_CALLBACK(place_as_made), window);
+    if (!maximized) return;
+    g_signal_connect_data(widget, "window-state-event", G_CALLBACK(first_restored),
+                          new FirstRestore{window, window->GetSize()},
+                          +[](gpointer first, GClosure *) { delete static_cast<FirstRestore *>(first); },
+                          G_CONNECT_AFTER);
+    window->Maximize();
+}
+#else
+void open_as_put(wxTopLevelWindow *window, bool maximized) {
+    if (maximized) window->Maximize();
+}
+#endif
 
 #if SVS_NATIVE_LISTCTRL
 

@@ -65,6 +65,10 @@ struct Settings {
     //: path of one of `soundfonts`, or empty for the GM Soundbank. A
     //: VocalWriter song's instruments are always the GM Soundbank's.
     std::string default_soundbank;
+    //: the window as it was left: maximized or not, and the size it has when
+    //: it is not, in pixels at 100 per cent; 0 until it has been resized
+    bool window_maximized = false;
+    int window_width = 0, window_height = 0;
 };
 
 Settings load_settings();

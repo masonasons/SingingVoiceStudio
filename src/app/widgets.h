@@ -44,6 +44,9 @@ std::string U(const wxString &s);
 //: changed; wx reads the accelerator after the tab itself, and already
 //: puts Ctrl on the Command key on a Mac.
 wxString K(const char *label);
+//: Called before a window is shown, once it has its size and place: has it
+//: open there, or maximized, and go back there from being maximized.
+void open_as_put(wxTopLevelWindow *window, bool maximized);
 //: True on macOS, where some keys are the system's own (Cmd+H hides the
 //: program) and have to be given up.
 bool is_mac();

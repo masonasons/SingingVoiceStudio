@@ -46,7 +46,7 @@ enum {
     ID_BAR_REST, ID_GOTO_BAR, ID_METRONOME, ID_PLAY_PAUSE, ID_PANES,
     ID_TRACK_NEW, ID_TRACK_BACKING, ID_TRACK_EDIT, ID_TRACK_REMOVE, ID_TRACK_MUTE, ID_TRACK_SOLO,
     ID_TRACK_UP, ID_TRACK_DOWN, ID_PREVIEW_TIMER, ID_RECOVERY_TIMER, ID_ADD_CONTROLLER, ID_IMPORT_SETTINGS,
-    ID_APPEND, ID_OWN_PATH, ID_FOLLOW, ID_FOLLOW_TIMER, ID_EXPORT_TIMER,
+    ID_APPEND, ID_OWN_PATH, ID_FOLLOW, ID_FOLLOW_TIMER, ID_EXPORT_TIMER, ID_WINDOW_TIMER,
     ID_EXPORT_MIDI, ID_ADD_WORD_EXISTING, ID_OCTAVE_INSTRUMENTS, ID_ADD_TEXT,
     ID_TRACK_TRANSPOSE_UP, ID_TRACK_TRANSPOSE_DOWN, ID_TRACK_OCTAVE_UP, ID_TRACK_OCTAVE_DOWN, ID_SOUNDBANKS,
     ID_NOTE_TO_REST, ID_TRACK_LOUDER, ID_TRACK_QUIETER, ID_TRACK_PAN_LEFT, ID_TRACK_PAN_RIGHT,
@@ -74,6 +74,10 @@ const int kPreviewWait = 180;
 const int kFollowStep = 40;
 //: how often an export's progress window looks to see whether it was cancelled
 const int kExportPoll = 200;
+
+//: how long the window has had its new size before it is kept: a drag, or a
+//: window on its way to being maximized, is many sizes
+const int kWindowSettles = 500;
 
 const int kMaxUndo = 100;
 //: the most existing notes a word is offered, more than any word has syllables
@@ -177,7 +181,8 @@ Studio::Studio(const std::string &path)
       preview_timer_(this, ID_PREVIEW_TIMER),
       recovery_timer_(this, ID_RECOVERY_TIMER),
       follow_timer_(this, ID_FOLLOW_TIMER),
-      export_timer_(this, ID_EXPORT_TIMER) {
+      export_timer_(this, ID_EXPORT_TIMER),
+      window_timer_(this, ID_WINDOW_TIMER) {
     song_ = fresh_song();
     Track first;
     first.name = "Voice 1";
@@ -195,10 +200,12 @@ Studio::Studio(const std::string &path)
     build();
     reset_history(true);
     build_menu();
+    place_window();
     Bind(wxEVT_TIMER, [this](wxTimerEvent &) { preview_now(preview_row_); }, ID_PREVIEW_TIMER);
     Bind(wxEVT_TIMER, [this](wxTimerEvent &) { write_copy(); }, ID_RECOVERY_TIMER);
     Bind(wxEVT_TIMER, [this](wxTimerEvent &) { follow(); }, ID_FOLLOW_TIMER);
     Bind(wxEVT_TIMER, [this](wxTimerEvent &) { export_progress(-1); }, ID_EXPORT_TIMER);
+    Bind(wxEVT_TIMER, [this](wxTimerEvent &) { keep_window(); }, ID_WINDOW_TIMER);
 
     // The engines answer in order, so the cheap things are asked for first.
     worker_->ask<std::vector<VoiceListing>>([] { return Registry::get().voices(); },
@@ -269,6 +276,59 @@ Studio::Studio(const std::string &path)
 Studio::~Studio() {
     wxTheApp->Unbind(wxEVT_ACTIVATE_APP, &Studio::on_app_activate, this);
     if (worker_) worker_->close();
+}
+
+//: The window as it was left, the size it had and maximized if it was, but
+//: always in the middle of the screen, wherever it had been moved to. Its size
+//: and place are set before it is maximized, so that is what it goes back to.
+void Studio::place_window() {
+    if (settings_.window_width > 0 && settings_.window_height > 0) {
+        wxSize size = FromDIP(wxSize(settings_.window_width, settings_.window_height));
+        size.DecTo(wxGetClientDisplayRect().GetSize());   // a smaller screen than last time
+        SetSize(size);
+    }
+    Centre();
+    opened_at_ = GetSize();
+    open_as_put(this, settings_.window_maximized);
+#ifdef __WXGTK__
+    first_restore_ = settings_.window_maximized;
+#endif
+    Bind(wxEVT_SIZE, [this](wxSizeEvent &e) {
+        e.Skip();
+        window_timer_.StartOnce(kWindowSettles);
+    });
+}
+
+//: Keeps how the window is for next time, as soon as it changes rather than on
+//: the way out, which a crash does not go by. Minimized it is still whatever
+//: it was before, and it never starts that way.
+void Studio::keep_window() {
+    if (IsIconized() || !IsShown()) return;
+    bool maximized = IsMaximized();
+    bool changed = maximized != settings_.window_maximized;
+    settings_.window_maximized = maximized;
+    bool own_size = !maximized;
+#ifdef __WXGTK__
+    // A maximized window's frame may be thinner than its own will be, and the
+    // size it goes back to is then out by the difference: put right now that
+    // it has its frame, or every such start would leave it a little bigger.
+    if (!maximized && first_restore_) {
+        first_restore_ = false;
+        wxSize off = GetSize() - opened_at_;
+        if (off != wxSize(0, 0) && std::abs(off.x) <= 40 && std::abs(off.y) <= 40) {
+            SetSize(opened_at_);
+            Centre();
+            own_size = false;
+        }
+    }
+#endif
+    if (own_size && (settings_.window_width > 0 || GetSize() != opened_at_)) {
+        wxSize size = ToDIP(GetSize());
+        changed = changed || size != wxSize(settings_.window_width, settings_.window_height);
+        settings_.window_width = size.x;
+        settings_.window_height = size.y;
+    }
+    if (changed) save_settings(settings_);
 }
 
 //: Back in the program, the keyboard is back in the list it was in, not on
@@ -3675,6 +3735,8 @@ void Studio::on_close(wxCloseEvent &evt) {
     recovery_timer_.Stop();
     follow_timer_.Stop();
     export_timer_.Stop();
+    window_timer_.Stop();
+    keep_window();
     worker_->close();
     // closing properly is what says the kept copy is not needed
     recovery_clear();
