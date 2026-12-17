@@ -130,6 +130,20 @@ double pitch_at(const std::vector<float> &x, double t, double spread = 0.02) {
     return m[3];
 }
 
+//: How much of `x` around `t` seconds does not repeat at `hz`, from 0 to 1.
+double unevenness(const std::vector<float> &x, double t, double hz) {
+    size_t a = size_t(t * kSampleRate), n = size_t(0.03 * kSampleRate);
+    double period = kSampleRate / hz, differs = 0, all = 0;
+    if (a + n + size_t(period) + 2 > x.size()) return 1;
+    for (size_t i = a; i < a + n; ++i) {
+        size_t k = i + size_t(period);
+        double part = period - std::floor(period), next = x[k] * (1 - part) + x[k + 1] * part;
+        differs += (x[i] - next) * (x[i] - next);
+        all += x[i] * x[i] + next * next;
+    }
+    return all > 0 ? differs / all : 1;
+}
+
 void levels(Family &fam) {
     const char *vowels[] = {"IY", "IH", "EH", "AE", "AA", "UX", "AO", "UH", "OW", "UW"};
     for (const VoiceEntry &v : fam.voices()) {
@@ -178,7 +192,7 @@ int main(int argc, char **argv) {
         std::printf("  %d  %s\n", v.id, v.name.c_str());
         ids.insert(v.id);
     }
-    check(voices.size() == 11 && ids.size() == 11, "11 voices, every number different");
+    check(voices.size() == 12 && ids.size() == 12, "12 voices, every number different");
     check(voices.front().id == kSharpVoxBase && voices.front().name == "SharpVox Paul", "9000 is SharpVox Paul");
 
     std::string bad = sharpvox_self_check();
@@ -249,6 +263,21 @@ int main(int argc, char **argv) {
     }
     check(worst < 15, "the last notes of a 37-second phrase are on their pitches where they are due (worst " +
                           std::to_string(worst) + " cents)");
+    // Two octaves up from a long low note, which a voice that took it for
+    // strain would crack on. Pirate is rough and Whisper has no pitch.
+    Phrase leap;
+    leap.bpm = 120;
+    leap.notes = {note(48, 10, {"AA"}, {5000}), note(72, 2, {"AA"}, {1000}), rest};
+    leap.style.vibrato = 0;
+    PitchCurve leap_curve(leap);
+    for (const VoiceEntry &v : voices) {
+        if (v.name == "SharpVox Whisper" || v.name == "SharpVox Pirate") continue;
+        Sung sung = fam->singer(v.id, &err)->sing(leap);
+        double rough = 0, start = leap_curve.note_start(1) + sung.starts_before;
+        for (int ms = 60; ms <= 400; ms += 10)
+            rough = std::max(rough, unevenness(sung.samples, start + ms / 1000.0, PitchCurve::midi_to_hz(72)));
+        check(rough < 0.05, v.name + ": a leap of two octaves does not crack (unevenness " + std::to_string(rough) + ")");
+    }
     std::printf("%s\n", failures ? "FAILED" : "all checks passed");
     return failures ? 1 : 0;
 }
