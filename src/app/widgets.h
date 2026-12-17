@@ -13,17 +13,21 @@
 // VoiceOver is an empty box. wxDataViewListCtrl there is a real NSOutlineView
 // and is read properly, so ReportList is that on macOS and wxListCtrl on
 // Windows, with the small part of wxListCtrl's interface this program uses
-// over whichever is right, so nothing above it has to care.
+// over whichever is right, so nothing above it has to care. On Linux it is
+// as on macOS: wxDataViewListCtrl is GTK's own GtkTreeView, which Orca reads.
+// wxGTK names no control to Orca, though, so the names go to ATK directly.
 #pragma once
 
 #include <functional>
 #include <initializer_list>
+#include <set>
 #include <string>
 #include <vector>
 
 #include <wx/wx.h>
 #include <wx/listctrl.h>
 #include <wx/spinctrl.h>
+#include <wx/timer.h>
 #if wxUSE_ACCESSIBILITY
 #include <wx/access.h>
 #endif
@@ -43,8 +47,18 @@ std::string U(const wxString &s);
 //: A label with the keys named as this platform names them: Ctrl and Alt on
 //: Windows, Cmd and Option on macOS. Only the words before any tab are
 //: changed; wx reads the accelerator after the tab itself, and already
-//: puts Ctrl on the Command key on a Mac.
+//: puts Ctrl on the Command key on a Mac. On Linux the keys bigger_step
+//: answers to are named, in the accelerator as well.
 wxString K(const char *label);
+//: The arrow a key stands for with Alt and Shift, or 0. Orca keeps Alt+Shift
+//: with the arrows, Home and End for moving about a table, and a list is one,
+//: so on Linux the bigger steps are Alt with Page Up and Page Down, an
+//: octave, and with End and Home, twice and half as long. Alt+Shift with the
+//: arrows does the same wherever it gets through. Always 0 elsewhere.
+int bigger_step(const wxKeyEvent &evt);
+//: Called once, before any window: has the text of every message box read
+//: out on Linux. Elsewhere it is read as it is, and this does nothing.
+void read_message_boxes();
 //: Called once, before any window: has every window that comes up over another
 //: open in the middle of the screen, as the main one does, wherever that has
 //: been moved to. The system's own are among them, its messages and pickers.
@@ -68,7 +82,8 @@ class ReportList : public wxListCtrl {
 public:
     ReportList(wxWindow *parent, long style = wxLC_REPORT, const wxSize &size = wxDefaultSize);
 #else
-//: The same interface over the control macOS exposes to VoiceOver.
+//: The same interface over the control macOS exposes to VoiceOver, and GTK
+//: to Orca.
 class ReportList : public wxDataViewListCtrl {
 public:
     ReportList(wxWindow *parent, long style = wxLC_REPORT, const wxSize &size = wxDefaultSize);
@@ -77,6 +92,11 @@ public:
     long InsertItem(long index, const wxString &label);
     bool SetItem(long index, int column, const wxString &label);
     int GetItemCount() const { return int(wxDataViewListCtrl::GetItemCount()); }
+    //: the columns InsertColumn added, and what a row shows in one of them
+    int Columns() const { return cols_; }
+    wxString GetItemText(int index, int column) const {
+        return GetTextValue(unsigned(index), unsigned(column + (checks_ ? 1 : 0)));
+    }
 #endif
     //: A column, after the others, no narrower than `width` (sized). What room
     //: the list has over goes to the columns by their `share` of it, up to
@@ -132,6 +152,22 @@ private:
     void set_width(int column, int width);
     std::function<void(int)> checked_;
     bool setting_ = false;
+#ifdef __WXGTK__
+    //: has GTK, and so Orca, take up what a row now holds: the row the
+    //: keyboard is on once the changes pause or the keyboard goes elsewhere,
+    //: and any other when the keyboard gets there
+    void row_changed(int index);
+    void tell_row();
+    void focus_cell();
+    std::set<int> untold_;
+    wxTimer pause_;
+
+public:
+    ~ReportList() override;
+    void DeleteAllItems();
+
+private:
+#endif
 #if !SVS_NATIVE_LISTCTRL
     void on_space(wxKeyEvent &evt);
     bool checks_ = false;
