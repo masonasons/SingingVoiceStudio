@@ -433,6 +433,8 @@ private:
         int last = -1;
     };
     std::vector<Engine> engines_;
+    //: the voice it sings with, if no engine here has it
+    int not_here_ = -1;
     wxChoice *engine_;
     std::vector<int> ids_;      // the voices in the voice box, in order
     wxTextCtrl *name_;

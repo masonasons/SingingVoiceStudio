@@ -134,6 +134,23 @@ std::vector<VoiceListing> offered(const std::vector<VoiceListing> &all, int keep
     return out;
 }
 
+//: The voice in use, `id`, put first among `voices` if no engine here lists
+//: it, as VocalWriter lists none of its own without its files, so that it is
+//: shown and kept all the same: the box would otherwise open on another, and
+//: OK would change it for someone who never did. `name` is what the song or
+//: the settings call it, and `known` whether the engines have said what there
+//: is. True if it was put there.
+bool keep_in_use(std::vector<VoiceListing> &voices, int id, const std::string &name, bool known) {
+    for (const VoiceListing &v : voices)
+        if (v.id == id) return false;
+    std::string called = !name.empty() ? name : id == 0 ? "Robert" : "voice " + std::to_string(id);
+    std::string engine = is_vocalwriter_voice(id) ? "VocalWriter" : called;
+    bool here = !known;
+    for (const VoiceListing &v : voices) here = here || (v.family == engine && v.available);
+    voices.insert(voices.begin(), {id, called, engine, here});
+    return true;
+}
+
 //: Whether `field` holds a time signature, or is blank; if not, as check_range.
 bool check_sig(wxDialog *d, wxTextCtrl *field) {
     wxString t = field->GetValue();
@@ -1451,15 +1468,7 @@ void PreferencesDialog::add_general(const Settings &settings) {
         if (current && v.name == settings.start_voice_name) current = v.id;
     was_voice_ = current;
     voices_ = offered(studio_->voice_list(), current, settings.show_unfinished_voices);
-    // An engine that is not here at all lists no voices, VocalWriter without
-    // its files among them: the one set is shown all the same, or the box
-    // would open on another, and OK would choose it for someone who never did.
-    bool listed = false;
-    for (const VoiceListing &v : voices_) listed = listed || v.id == current;
-    if (!listed) {
-        std::string name = current && !settings.start_voice_name.empty() ? settings.start_voice_name : "Robert";
-        voices_.insert(voices_.begin(), {current, name, current ? name : "VocalWriter", studio_->voice_list().empty()});
-    }
+    keep_in_use(voices_, current, settings.start_voice_name, !studio_->voice_list().empty());
     wxArrayString names;
     int engine = 0;
     for (const VoiceListing &v : voices_) {
@@ -2021,6 +2030,8 @@ ControllerDialog::ControllerDialog(wxWindow *parent, Studio *studio, const Note 
     int start = controller.voice_id ? *controller.voice_id : voice_before;
     // an engine or voice that cannot sing here is left out
     voices_ = offered(voices_, start, studio->show_unfinished());
+    if (controller.voice_id)
+        keep_in_use(voices_, start, controller.voice_name.value_or(""), !studio->voice_list().empty());
     wxArrayString engines;
     int engine = 0;
     for (const VoiceListing &v : voices_) {
@@ -2238,11 +2249,12 @@ TrackDialog::TrackDialog(wxWindow *parent, Studio *studio, const Track &track)
     // An engine or voice that cannot sing here is left out, unless the track
     // sings with it already.
     int current = studio->track_voice_of(track);
-    for (const VoiceListing &v : offered(studio->voice_list(), current, studio->show_unfinished())) {
+    std::vector<VoiceListing> voices = offered(studio->voice_list(), current, studio->show_unfinished());
+    if (keep_in_use(voices, current, track.voice_name.value_or(""), !studio->voice_list().empty())) not_here_ = current;
+    for (const VoiceListing &v : voices) {
         if (engines_.empty() || engines_.back().name != v.family) engines_.push_back({v.family, v.available, {}});
         engines_.back().voices.push_back(v);
     }
-    if (engines_.empty()) engines_.push_back({"VocalWriter", true, {{0, "Robert", "VocalWriter", true}}});
     size_t engine = 0;
     for (size_t e = 0; e < engines_.size(); ++e)
         for (const VoiceListing &v : engines_[e].voices)
@@ -2379,8 +2391,12 @@ void TrackDialog::apply(Track &track) const {
     name.Trim(true).Trim(false);
     track.name = name.empty() ? "Voice" : U(name);
     int i = voice_->GetSelection();
-    track.voice_id = ids_[size_t(std::max(0, std::min(i, int(ids_.size()) - 1)))];
-    track.voice_name = saved_voice_name(*track.voice_id, studio_->voice_list());
+    int voice = ids_[size_t(std::max(0, std::min(i, int(ids_.size()) - 1)))];
+    // one no engine here has is left as the song has it, number and name
+    if (voice != not_here_) {
+        track.voice_id = voice;
+        track.voice_name = saved_voice_name(voice, studio_->voice_list());
+    }
     track.volume = volume_->GetValue();
     track.pan = pan_->GetValue();
     // the notes' own velocities scaled with the track's, so they keep their
