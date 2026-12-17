@@ -249,6 +249,7 @@ set(APP_SOURCES
   src/app/studio.cpp
   src/app/dialogs.cpp
   src/app/widgets.cpp
+  src/app/sounds.cpp
   src/app/worker.cpp
   src/app/crash.cpp
   src/app/update.cpp
@@ -259,14 +260,14 @@ set_property(SOURCE src/app/update.cpp APPEND PROPERTY COMPILE_DEFINITIONS
              SVS_VERSION="${SVS_VERSION}" SVS_UPDATE_REPO="${SVS_UPDATE_REPO}")
 if(APPLE)
   list(APPEND APP_SOURCES src/app/announce_mac.mm)
-else()
-  list(APPEND APP_SOURCES src/app/announce.cpp)
-endif()
-if(UNIX AND NOT APPLE)
-  # windows are put in their places through GTK (widgets.cpp): libgtk-3-dev, or
-  # gtk3-devel
+elseif(UNIX)
+  # what Orca is told goes through GTK's ATK objects, which wxWidgets does not
+  # reach (announce_gtk.cpp, widgets.cpp): libgtk-3-dev, or gtk3-devel
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0)
+  list(APPEND APP_SOURCES src/app/announce_gtk.cpp)
+else()
+  list(APPEND APP_SOURCES src/app/announce.cpp)
 endif()
 if(WIN32)
   # the manifest for the common controls (v6) and DPI awareness: see app.rc

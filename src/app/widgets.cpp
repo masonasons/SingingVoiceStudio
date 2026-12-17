@@ -4,6 +4,9 @@
 #include <cstring>
 
 #include <wx/display.h>
+
+#include "app/announce.h"
+
 #if defined(__WXMSW__)
 #include <windows.h>
 #include <commctrl.h>
@@ -27,19 +30,25 @@ bool is_mac() {
 
 wxString K(const char *label) {
     std::string text = label;
+    auto swap = [](std::string &in, const char *from, const char *to) {
+        size_t at = 0;
+        while ((at = in.find(from, at)) != std::string::npos) {
+            in.replace(at, std::string(from).size(), to);
+            at += std::string(to).size();
+        }
+    };
+#ifdef __WXGTK__
+    swap(text, "Alt+Shift+Up", "Alt+Page Up");
+    swap(text, "Alt+Shift+Down", "Alt+Page Down");
+    swap(text, "Alt+Shift+Right", "Alt+End");
+    swap(text, "Alt+Shift+Left", "Alt+Home");
+#endif
     if (!is_mac()) return W(text);
     size_t tab = text.find('\t');
     std::string head = tab == std::string::npos ? text : text.substr(0, tab);
     std::string tail = tab == std::string::npos ? std::string() : text.substr(tab);
-    auto swap = [&head](const char *from, const char *to) {
-        size_t at = 0;
-        while ((at = head.find(from, at)) != std::string::npos) {
-            head.replace(at, std::string(from).size(), to);
-            at += std::string(to).size();
-        }
-    };
-    swap("Ctrl", "Cmd");
-    swap("Alt", "Option");
+    swap(head, "Ctrl", "Cmd");
+    swap(head, "Alt", "Option");
     return W(head + tail);
 }
 
@@ -52,7 +61,52 @@ wxSize sized(const wxWindow *window, int x, int y) {
     return {x < 0 ? x : wxMulDivInt32(x, has.x, kSampleWide), y < 0 ? y : wxMulDivInt32(y, has.y, kSampleTall)};
 }
 
+int bigger_step(const wxKeyEvent &evt) {
 #ifdef __WXGTK__
+    if (!evt.AltDown() || evt.ShiftDown() || evt.ControlDown()) return 0;
+    switch (evt.GetKeyCode()) {
+        case WXK_PAGEUP: case WXK_NUMPAD_PAGEUP: return WXK_UP;
+        case WXK_PAGEDOWN: case WXK_NUMPAD_PAGEDOWN: return WXK_DOWN;
+        case WXK_END: case WXK_NUMPAD_END: return WXK_RIGHT;
+        case WXK_HOME: case WXK_NUMPAD_HOME: return WXK_LEFT;
+        default: return 0;
+    }
+#else
+    (void)evt;
+    return 0;
+#endif
+}
+
+#ifdef __WXGTK__
+// wx makes a message box's text selectable, and so a place the keyboard can
+// go, and Orca leaves such a label out of what it reads when a window opens:
+// "Question, Yes button", and not what is asked. The keyboard is kept off it,
+// which leaves it to be selected with the mouse, and the text is given as the
+// box's description as well, which is what goes to a braille display.
+static gboolean describe_message_box(GSignalInvocationHint *, guint, const GValue *values, gpointer) {
+    GObject *shown = G_OBJECT(g_value_get_object(values));
+    if (!GTK_IS_MESSAGE_DIALOG(shown)) return TRUE;
+    gchar *text = nullptr, *more = nullptr;
+    g_object_get(shown, "text", &text, "secondary-text", &more, nullptr);
+    wxString all = wxString::FromUTF8(text ? text : "");
+    if (more && *more) all += (all.empty() ? "" : "\n") + wxString::FromUTF8(more);
+    g_free(text);
+    g_free(more);
+    atk_object_set_description(gtk_widget_get_accessible(GTK_WIDGET(shown)), all.utf8_str());
+    GtkWidget *area = gtk_message_dialog_get_message_area(GTK_MESSAGE_DIALOG(shown));
+    GList *labels = gtk_container_get_children(GTK_CONTAINER(area));
+    for (GList *l = labels; l; l = l->next)
+        if (GTK_IS_LABEL(l->data)) gtk_widget_set_can_focus(GTK_WIDGET(l->data), FALSE);
+    g_list_free(labels);
+    return TRUE;   // and the next one
+}
+
+void read_message_boxes() {
+    g_type_class_ref(GTK_TYPE_WIDGET);   // its signals are there once it is
+    g_signal_add_emission_hook(g_signal_lookup("show", GTK_TYPE_WIDGET), 0, describe_message_box, nullptr,
+                               nullptr);
+}
+
 // wx makes a window some time before it shows it, and the place it was given
 // may not have reached it by then: it opens in the corner more often than not.
 // So it is put there as it is made.
@@ -228,6 +282,7 @@ void centre_windows() {
 #else
 void centre_windows() {}
 #endif
+void read_message_boxes() {}
 void open_as_put(wxTopLevelWindow *window, bool maximized) {
     if (maximized) window->Maximize();
 }
@@ -373,7 +428,99 @@ ReportList::ReportList(wxWindow *parent, long style, const wxSize &size)
     : wxDataViewListCtrl(parent, wxID_ANY, wxDefaultPosition, size,
                          wxDV_ROW_LINES | ((style & wxLC_SINGLE_SEL) ? wxDV_SINGLE : wxDV_MULTIPLE)) {
     Bind(wxEVT_SIZE, &ReportList::on_resized, this);
+#ifdef __WXGTK__
+    // wx gives a key to what has the focus before the menus, and GTK's list
+    // has uses of its own for some of theirs: Ctrl+N moves down a row and
+    // Ctrl+Shift+A selects nothing. Once the window has passed a key up
+    // (OnKey), the menus have it before the list does, as on Windows.
+    g_signal_connect(GtkGetTreeView(), "key-press-event",
+                     G_CALLBACK(+[](GtkWidget *list, GdkEventKey *key, gpointer) -> gboolean {
+                         if (!(key->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK))) return FALSE;
+                         GtkWidget *top = gtk_widget_get_toplevel(list);
+                         return GTK_IS_WINDOW(top) && gtk_window_activate_key(GTK_WINDOW(top), key);
+                     }),
+                     nullptr);
+    g_signal_connect_swapped(GtkGetTreeView(), "cursor-changed",
+                             G_CALLBACK(+[](ReportList *list) { list->tell_row(); }), this);
+    g_signal_connect(GtkGetTreeView(), "focus-in-event",
+                     G_CALLBACK(+[](GtkWidget *, GdkEventFocus *, ReportList *list) -> gboolean {
+                         list->focus_cell();
+                         return FALSE;
+                     }),
+                     this);
+    g_signal_connect(GtkGetTreeView(), "focus-out-event",
+                     G_CALLBACK(+[](GtkWidget *, GdkEventFocus *, ReportList *list) -> gboolean {
+                         list->tell_row();
+                         return FALSE;
+                     }),
+                     this);
+    pause_.SetOwner(this);
+    Bind(wxEVT_TIMER, [this](wxTimerEvent &) { tell_row(); }, pause_.GetId());
+#endif
 }
+
+#ifdef __WXGTK__
+// A value set is drawn afresh by wx and no more, so what Orca reads would stay
+// as it was when the row was first read: C4, for a note long since D4. GTK is
+// told of a row as the keyboard comes to it: telling it of every row a longer
+// note moves along takes seconds in a long song. The row the keyboard is on
+// waits for a pause. Orca says a cell it is on again when it hears the cell
+// changed, and from a copy it keeps for two seconds: "D4", which is announced,
+// and then "C4".
+const int kOrcaForgets = 2500;   // milliseconds, with a little over
+
+void ReportList::row_changed(int index) {
+    untold_.insert(index);
+    if (index != FocusedRow()) return;
+    // behind a dialog, or one just closed, Orca is elsewhere, and reads the
+    // row as the window comes back
+    GtkWidget *top = gtk_widget_get_toplevel(GtkGetTreeView());
+    bool here = gtk_widget_has_focus(GtkGetTreeView()) && GTK_IS_WINDOW(top) && gtk_window_is_active(GTK_WINDOW(top));
+    if (here) pause_.StartOnce(kOrcaForgets);
+    else tell_row();
+}
+
+// The row the keyboard is on, if it has changed since GTK last heard of it.
+void ReportList::tell_row() {
+    if (untold_.empty()) return;
+    int row = FocusedRow();
+    if (row < 0 || row >= GetItemCount() || !untold_.erase(row)) return;
+    wxDataViewListStore *store = GetStore();
+    store->ItemChanged(store->GetItem(unsigned(row)));
+}
+
+// Told only that a list has the keyboard, Orca goes to whichever cell of the
+// row it finds first, and may read that one alone: "Volume, 100%", and not the
+// track's name. Told of the right cell before that, it stays there and reads
+// the row.
+void ReportList::focus_cell() {
+    tell_row();
+    GtkTreeView *view = GTK_TREE_VIEW(GtkGetTreeView());
+    GtkTreePath *path = nullptr;
+    GtkTreeViewColumn *column = nullptr;
+    gtk_tree_view_get_cursor(view, &path, &column);
+    if (!path) return;
+    int row = gtk_tree_path_get_indices(path)[0];
+    gtk_tree_path_free(path);
+    GList *columns = gtk_tree_view_get_columns(view);
+    int at = column ? std::max(0, g_list_index(columns, column)) : 0;
+    g_list_free(columns);
+    if (AtkObject *cell = atk_table_ref_at(ATK_TABLE(gtk_widget_get_accessible(GtkGetTreeView())), row, at)) {
+        atk_object_notify_state_change(cell, ATK_STATE_FOCUSED, TRUE);
+        g_object_unref(cell);
+    }
+}
+
+void ReportList::DeleteAllItems() {
+    untold_.clear();   // before GTK moves its cursor about as the rows go
+    wxDataViewListCtrl::DeleteAllItems();
+}
+
+// GTK moves the cursor once more as it takes the list down.
+ReportList::~ReportList() {
+    if (GtkGetTreeView()) g_signal_handlers_disconnect_by_data(GtkGetTreeView(), this);
+}
+#endif
 
 // The width GTK was given, which a drag changes, and not the one it has drawn,
 // which comes later. The boxes to tick are a column of their own before these.
@@ -410,7 +557,13 @@ long ReportList::InsertItem(long index, const wxString &label) {
 
 bool ReportList::SetItem(long index, int column, const wxString &label) {
     if (index < 0 || index >= long(GetItemCount()) || column < 0 || column >= cols_) return false;
+#ifdef __WXGTK__
+    if (GetItemText(int(index), column) == label) return true;
+#endif
     SetTextValue(label, unsigned(index), unsigned(column + (checks_ ? 1 : 0)));
+#ifdef __WXGTK__
+    row_changed(int(index));
+#endif
     return true;
 }
 
@@ -435,6 +588,11 @@ void ReportList::SetChecked(int index, bool on) {
     if (!checks_ || index < 0 || index >= GetItemCount()) return;
     setting_ = true;
     SetToggleValue(on, unsigned(index), 0);
+#ifdef __WXGTK__
+    // at once, with no pause: it is from this that Orca says "checked"
+    untold_.insert(index);
+    if (index == FocusedRow()) tell_row();
+#endif
     setting_ = false;
 }
 
@@ -447,6 +605,14 @@ void ReportList::on_space(wxKeyEvent &evt) {
         evt.Skip();
         return;
     }
+#ifdef __WXGTK__
+    // Orca says what became of a box only when that is what it takes the
+    // keyboard to be on, and in a window just opened it is the row
+    if (AtkObject *box = atk_table_ref_at(ATK_TABLE(gtk_widget_get_accessible(GtkGetTreeView())), row, 0)) {
+        atk_object_notify_state_change(box, ATK_STATE_FOCUSED, TRUE);
+        g_object_unref(box);
+    }
+#endif
     SetChecked(row, !IsChecked(row));
     if (checked_) checked_(row);
 }
@@ -504,6 +670,21 @@ void ReportList::OnSelected(std::function<void()> fn) {
 
 void ReportList::OnContextMenu(std::function<void(wxPoint at)> fn) {
     Bind(wxEVT_DATAVIEW_ITEM_CONTEXT_MENU, [fn](wxDataViewEvent &) { fn(wxDefaultPosition); });
+#ifdef __WXGTK__
+    // GTK sends that for the mouse alone: the application key and Shift+F10
+    // come as the window's own event, which gives no position for them
+    Bind(wxEVT_CONTEXT_MENU, [this, fn](wxContextMenuEvent &evt) {
+        if (evt.GetPosition() != wxDefaultPosition) {
+            evt.Skip();
+            return;
+        }
+        tell_row();   // read again as the menu closes
+        wxDataViewItem item = GetCurrentItem();
+        wxRect row;
+        if (item.IsOk()) row = GetItemRect(item);
+        fn(row.IsEmpty() ? wxDefaultPosition : row.GetBottomLeft());
+    });
+#endif
 }
 
 // wxEVT_KEY_DOWN arrives too late for the contested keys: the table has
@@ -518,6 +699,7 @@ void ReportList::OnKey(std::function<void(wxKeyEvent &)> fn) {
 }
 
 bool ReportList::contested(const wxKeyEvent &evt) {
+    if (bigger_step(evt)) return true;
     int code = evt.GetKeyCode();
     bool arrow = code == WXK_UP || code == WXK_DOWN || code == WXK_LEFT || code == WXK_RIGHT;
     return arrow && (evt.AltDown() || evt.ControlDown() || evt.CmdDown() || evt.RawControlDown());
@@ -555,14 +737,44 @@ wxAccStatus Named::GetDescription(int childId, wxString *out) {
 }
 #endif
 
-// Windows only: on Cocoa and GTK the class exists but has no effect, and the
-// screen reader reads the control's name, which SetName supplies on every
-// platform.
+#ifdef __WXGTK__
+// wxGTK tells ATK, and so Orca, nothing of a control's name: SetName is wx's
+// own. The name goes on what the keyboard lands on, which for a list or a box
+// of several lines is inside the scrolled window wx made for it.
+static void name_for_orca(wxWindow *ctrl, const wxString &name, const wxString &hint) {
+    GtkWidget *widget = ctrl->GetHandle();
+    if (widget && GTK_IS_SCROLLED_WINDOW(widget)) widget = gtk_bin_get_child(GTK_BIN(widget));
+    AtkObject *accessible = widget ? gtk_widget_get_accessible(widget) : nullptr;
+    if (!accessible) return;
+    atk_object_set_name(accessible, wxControl::RemoveMnemonics(name).utf8_str());
+    if (!hint.empty()) atk_object_set_description(accessible, hint.utf8_str());
+}
+
+// wxGTK makes a caption the label of the control after it, hint and all, and
+// Orca reads a label as well as a name and a description: the hint would be
+// read twice. The controls here are named outright, so the caption is kept
+// from labelling anything. Its Alt key, if it has one, still works.
+static void caption_not_label(wxStaticText *text) {
+    g_signal_connect(text->GetHandle(), "notify::mnemonic-widget",
+                     G_CALLBACK(+[](GObject *label, GParamSpec *, gpointer) {
+                         if (GtkWidget *w = gtk_label_get_mnemonic_widget(GTK_LABEL(label)))
+                             gtk_widget_remove_mnemonic_label(w, GTK_WIDGET(label));
+                     }),
+                     nullptr);
+}
+#endif
+
+// Windows has the name and the hint from an object of wx's, and GTK from
+// ATK's. On Cocoa the screen reader reads the control's own name, which
+// SetName supplies.
 static Named *set_accessible(wxWindow *ctrl, const wxString &name, const wxString &hint) {
 #if wxUSE_ACCESSIBILITY
     Named *named = new Named(ctrl, name, hint);
     ctrl->SetAccessible(named);   // the window owns it from here
     return named;
+#elif defined(__WXGTK__)
+    name_for_orca(ctrl, name, hint);
+    return nullptr;
 #else
     (void)ctrl;
     (void)name;
@@ -625,6 +837,9 @@ wxWindow *labelled(wxWindow *parent, wxSizer *sizer, const wxString &label, wxWi
     ctrl->MoveAfterInTabOrder(text);
     ctrl->SetName(label);
     set_accessible(ctrl, label, hint);
+#ifdef __WXGTK__
+    caption_not_label(text);
+#endif
     name_spin_buddy(ctrl, text);
     if (wxDynamicCast(ctrl, wxSpinCtrl)) select_on_focus(ctrl);
     int row = parent->FromDIP(kRow);
@@ -874,6 +1089,9 @@ ReportList *caption(wxWindow *parent, wxSizer *sizer, const wxString &label, Rep
     ctrl->MoveAfterInTabOrder(text);
     ctrl->SetName(label);
     ctrl->caption_named = set_accessible(ctrl, label, "");
+#ifdef __WXGTK__
+    caption_not_label(text);
+#endif
     ctrl->caption_text = text;
     int row = parent->FromDIP(kRow);
     sizer->Add(text, 0, wxTOP, row / 2);
@@ -885,6 +1103,8 @@ void relabel(ReportList *ctrl, const wxString &label) {
     if (ctrl->caption_text) ctrl->caption_text->SetLabel(label);
 #if wxUSE_ACCESSIBILITY
     if (ctrl->caption_named) ctrl->caption_named->name = label;
+#elif defined(__WXGTK__)
+    name_for_orca(ctrl, label, "");
 #endif
     ctrl->SetName(label);
 }
@@ -892,12 +1112,25 @@ void relabel(ReportList *ctrl, const wxString &label) {
 // Changing an item's text tells a screen reader nothing, so the focus event
 // is raised by hand. Both ways of making the control raise a real one damage
 // it: clearing the focused state moves the selection, and clearing the
-// selected state stops the arrow keys moving between rows. On macOS the
-// announcement itself (announce.h) does this job, and nothing is raised here.
+// selected state stops the arrow keys moving between rows. Orca passes over a
+// focus event for the row it is on already, so there the row is announced as
+// it now reads -- but not with a dialog just closed, since the window coming
+// back has the row read anyway. On macOS the announcement itself (announce.h)
+// does this job, and nothing is raised here.
 void reannounce(ReportList *list, int row) {
-#ifdef __WXMSW__
+#if defined(__WXMSW__)
     if (row < 0 || row >= list->GetItemCount()) return;
     NotifyWinEvent(EVENT_OBJECT_FOCUS, (HWND)list->GetHWND(), OBJID_CLIENT, row + 1);
+#elif defined(__WXGTK__)
+    if (row < 0 || row >= list->GetItemCount()) return;
+    GtkWidget *top = gtk_widget_get_toplevel(list->GetHandle());
+    if (!GTK_IS_WINDOW(top) || !gtk_window_is_active(GTK_WINDOW(top))) return;
+    wxString text;
+    for (int c = 0; c < list->Columns(); ++c) {
+        wxString cell = list->GetItemText(row, c);
+        if (!cell.empty()) text += (text.empty() ? "" : ", ") + cell;
+    }
+    announce(list, text);
 #else
     (void)list;
     (void)row;

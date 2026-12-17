@@ -34,6 +34,7 @@
 extern char **environ;
 #endif
 
+#include "app/sounds.h"
 #include "app/widgets.h"
 #include "core/paths.h"
 
@@ -228,22 +229,6 @@ bool can_install(std::string *why) {
 #else
     *why = kAppName + " cannot update itself on this system";
     return false;
-#endif
-}
-
-void exclaim() {
-#ifdef _WIN32
-    ::MessageBeep(MB_ICONEXCLAMATION);
-#else
-    wxBell();
-#endif
-}
-
-void critical_stop() {
-#ifdef _WIN32
-    ::MessageBeep(MB_ICONHAND);
-#else
-    wxBell();
 #endif
 }
 

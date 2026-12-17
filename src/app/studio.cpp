@@ -22,6 +22,7 @@
 #include "app/announce.h"
 #include "app/crash.h"
 #include "app/dialogs.h"
+#include "app/sounds.h"
 #include "audio/decode.h"
 #include "audio/encode.h"
 #include "core/midiexport.h"
@@ -78,24 +79,6 @@ const int kWindowSettles = 500;
 const int kMaxUndo = 100;
 //: the most existing notes a word is offered, more than any word has syllables
 const size_t kMaxWordNotes = 64;
-
-//: The system's exclamation, so that a question is heard as well as read.
-void exclaim() {
-#ifdef __WXMSW__
-    ::MessageBeep(MB_ICONEXCLAMATION);
-#else
-    wxBell();
-#endif
-}
-
-//: The system's critical stop, so that a failure is heard as well as read.
-void critical_stop() {
-#ifdef __WXMSW__
-    ::MessageBeep(MB_ICONHAND);
-#else
-    wxBell();
-#endif
-}
 
 std::string plural(size_t n, const char *one, const char *many = nullptr) {
     return std::to_string(n) + " " + (n == 1 ? one : (many ? many : (std::string(one) + "s").c_str()));
@@ -1275,12 +1258,13 @@ void Studio::on_track_chosen() {
 }
 
 void Studio::on_track_key(wxKeyEvent &evt) {
-    int code = evt.GetKeyCode();
+    int big = bigger_step(evt);
+    int code = big ? big : evt.GetKeyCode();
     bool plain = !(evt.ControlDown() || evt.AltDown() || evt.ShiftDown());
     bool arrow = code == WXK_UP || code == WXK_DOWN || code == WXK_LEFT || code == WXK_RIGHT;
     wxCommandEvent e;
     if (evt.AltDown() && !evt.ControlDown() && (code == WXK_UP || code == WXK_DOWN))
-        transpose_tracks((code == WXK_UP ? 1 : -1) * (evt.ShiftDown() ? kOctave : kSemitone));
+        transpose_tracks((code == WXK_UP ? 1 : -1) * (evt.ShiftDown() || big ? kOctave : kSemitone));
     else if (evt.ControlDown() && evt.ShiftDown() && !evt.AltDown() && arrow)
         nudge_tracks(code == WXK_UP ? settings_.volume_step : code == WXK_DOWN ? -settings_.volume_step : 0,
                      code == WXK_RIGHT ? settings_.pan_step : code == WXK_LEFT ? -settings_.pan_step : 0);
@@ -1716,10 +1700,19 @@ int Studio::selection() const { return list_->FirstSelected(); }
 std::vector<int> Studio::selected() const { return list_->SelectedRows(); }
 
 void Studio::select_only(const std::vector<int> &rows) {
-    for (int i : selected()) list_->SelectRow(i, false);
+    std::vector<int> was = selected();
+#ifndef __WXGTK__
+    for (int i : was) list_->SelectRow(i, false);
+#endif
     for (int i : rows)
         if (i >= 0 && i < list_->GetItemCount()) list_->SelectRow(i);
     if (!rows.empty()) list_->FocusRow(std::max(0, std::min(rows[0], list_->GetItemCount() - 1)));
+#ifdef __WXGTK__
+    // let go last, with the keyboard elsewhere: Orca says "not selected" once
+    // for every column of a row it is on
+    for (int i : was)
+        if (std::find(rows.begin(), rows.end(), i) == rows.end()) list_->SelectRow(i, false);
+#endif
 }
 
 double Studio::position(int index) {
@@ -1826,10 +1819,11 @@ void Studio::sync(int select) {
 }
 
 void Studio::on_key(wxKeyEvent &evt) {
-    int code = evt.GetKeyCode();
+    int big = bigger_step(evt);
+    int code = big ? big : evt.GetKeyCode();
     wxCommandEvent e;
     bool arrow = code == WXK_UP || code == WXK_DOWN || code == WXK_LEFT || code == WXK_RIGHT;
-    if (evt.AltDown() && evt.ShiftDown() && arrow) {
+    if (evt.AltDown() && (evt.ShiftDown() || big) && arrow) {
         // the same keys, a bigger step: an octave, or twice and half the length
         if (code == WXK_UP) nudge_pitch(kOctave);
         else if (code == WXK_DOWN) nudge_pitch(-kOctave);
@@ -2079,7 +2073,9 @@ void Studio::move_notes(int delta) {
                   std::to_string(notes().size())));
         else
             say(W(std::to_string(moved.size()) + " notes moved " + (delta < 0 ? "earlier" : "later")));
+#ifndef __WXGTK__   // Orca reads the row of a list filled afresh by itself
         reannounce(list_, moved[0]);
+#endif
     });
 }
 
@@ -2863,9 +2859,7 @@ void Studio::exported(const RenderResult &res, const std::string &path) {
                           : W("could not write " + base_name(path) + (res.error.empty() ? "" : ": " + res.error)));
         return;
     }
-#ifdef __WXMSW__
-    ::MessageBeep(MB_ICONASTERISK);
-#endif
+    asterisk();
     say(W(printf_s("wrote %s, %.2f seconds", base_name(path).c_str(), res.seconds)));
 }
 
@@ -2895,9 +2889,7 @@ void Studio::on_export_midi(wxCommandEvent &) {
         return;
     }
     // written by now: the system's asterisk, as a WAV export ends (exported)
-#ifdef __WXMSW__
-    ::MessageBeep(MB_ICONASTERISK);
-#endif
+    asterisk();
     say(W("wrote " + base_name(path) + ": " + plural(tracks.size(), "track")));
 }
 
@@ -2969,9 +2961,7 @@ void Studio::export_track(std::shared_ptr<std::vector<std::pair<Track, std::stri
         close_export_window(all);
         size_t failed = i - size_t(written);
         if (all) {
-#ifdef __WXMSW__
-            ::MessageBeep(MB_ICONASTERISK);
-#endif
+            asterisk();
         }
         say(W((cancelled ? "export cancelled: exported " : "exported ") + std::to_string(written) + " of " +
               plural(jobs->size(), "track") + (failed ? ", " + std::to_string(failed) + " failed" : "")));
@@ -3060,7 +3050,7 @@ void Studio::restore_history(bool redo) {
     stop_audio();
     song_ = state.song;
     sync_tracks(state.current);
-    sync();
+    sync(state.selected.empty() ? 0 : state.selected[0]);
     select_only(state.selected);
     history_status();
     say(W(std::string(redo ? "redid " : "undid ") + entry.label));
