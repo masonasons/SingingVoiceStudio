@@ -9,14 +9,13 @@
 // ("[l<80>AA<520,C4>]", DOCUMENTATION.md): the phonemes go to
 // AudioProcessor::ProcessSinging as tokens, which lays them out in a clause
 // plan with no rules of its own applied; SpeechRenderer turns the plan into
-// frames of formant targets and KlattSynthesizerFP each frame into samples.
-// Two things are put in between:
+// frames of formant targets and Synthesizer each frame into samples. Three
+// things are put in between:
 //
-//   The lengths. A plan counts in frames of 112 samples at 22050 Hz (5.08
-//   ms; the engine's own arithmetic says 5), and a phoneme is a whole number
-//   of them. Each phoneme is given the frames that bring its end nearest to
-//   where syllable_lengths puts it, counted from the start of the phrase, so
-//   the rounding never adds up and every note starts on its frame.
+//   The lengths. A plan counts in frames of 5 ms, and a phoneme is a whole
+//   number of them. Each phoneme is given the frames that bring its end
+//   nearest to where syllable_lengths puts it, counted from the start of the
+//   phrase, so the rounding never adds up and every note starts on its frame.
 //
 //   The pitch. Each frame's F0 is replaced with the studio's pitch curve
 //   (pitch.h), so the notes, bends, detune, glides and vibrato are the
@@ -25,6 +24,11 @@
 //   to the octave above 25 Hz, in whole units (4.7 cents); the fraction left
 //   over is carried into the next frame, and the synthesiser glides from
 //   frame to frame, so a held note averages out exactly on its pitch.
+//
+//   The breath. SharpVox's speaker runs out of it: the pressure behind the
+//   voice falls as a phrase goes on and is let go before every pause, and the
+//   loudness and the pitch go down with it. A singer holds it, and a long
+//   phrase would end flat, so every frame is given a full one.
 //
 // The synthesiser's output stage is lowered by 12 dB where it is compiled
 // (sharpvox.cmake): sung vowels held at full voice go past its 16-bit full
@@ -42,8 +46,8 @@
 #include "voices/pitch.h"
 
 #include "AudioProcessor.h"
-#include "KlattSynthesizerFP.h"
 #include "SpeechRenderer.h"
+#include "Synthesizer.h"
 #include "VoicePresets.h"
 
 namespace svs {
@@ -51,12 +55,15 @@ namespace svs {
 namespace {
 
 //: the rate the engine is tuned at; resampled to the program's own after
-constexpr int kEngineRate = 22050;
+constexpr int kEngineRate = SharpVox::Synthesizer::KDefaultSampleRate;
+//: the breath behind a frame, in hundredths of a full one
+constexpr uint8_t kFullBreath = 100;
 //: what sharpvox.cmake takes off the synthesiser's output stage
 constexpr double kOutputCut = 4.0;
 
 // The voices: SharpVox's own presets, named as its [:voice] command names
-// them, Paul being its baseline voice. The gains even them out: each was sung
+// them, Paul being its baseline voice and Dan the same one shaped by a profile
+// of its own. The gains even them out: each was sung
 // through ten vowels on notes across its range and scaled so that its median
 // peak is 0.5, as DECtalk's and the SSI-263's are (sharpvox_sing_test
 // --levels). Pirate is rough and Whisper whispers, as they do in SharpVox.
@@ -66,10 +73,11 @@ struct Voice {
     double gain;
 };
 const Voice kVoices[] = {
-    {"Paul", "paul", 1.14},       {"Beth", "beth", 1.33},   {"Chris", "chris", 1.27},
-    {"Deborah", "deborah", 1.23}, {"Jack", "jack", 1.28},   {"Jess", "jess", 1.35},
-    {"John", "john", 1.15},       {"Matt", "matt", 0.96},   {"Pirate", "pirate", 0.46},
-    {"Tommy", "tommy", 1.10},     {"Whisper", "whisper", 1.74},
+    {"Paul", "paul", 1.02},       {"Beth", "beth", 1.16},   {"Chris", "chris", 1.15},
+    {"Deborah", "deborah", 1.10}, {"Jack", "jack", 1.16},   {"Jess", "jess", 1.20},
+    {"John", "john", 0.97},       {"Matt", "matt", 0.93},   {"Pirate", "pirate", 0.48},
+    {"Tommy", "tommy", 0.99},     {"Whisper", "whisper", 1.41},
+    {"Dan", "dan", 1.29},
 };
 constexpr int kVoiceCount = int(sizeof kVoices / sizeof kVoices[0]);
 
@@ -121,7 +129,7 @@ public:
         Sung sung;
         if (phrase.notes.empty()) return sung;
         PitchCurve curve(phrase);
-        SharpVox::KlattSynthesizerFP synth(kEngineRate);
+        SharpVox::Synthesizer synth(kEngineRate);
         set_up(&synth);
         const double frame = double(synth.SampFrameLen) / kEngineRate;
 
@@ -174,6 +182,7 @@ public:
             long whole = std::lround(code);
             carry = code - double(whole);
             out.F0 = int16_t(std::clamp(whole, 1L, 0x7FFL));
+            out.Drive = kFullBreath;
             size_t at = pcm.size();
             pcm.resize(at + size_t(synth.SampFrameLen));
             synth.SynthesizeFrame(out, pcm.data(), int32_t(at));
@@ -212,7 +221,7 @@ private:
 
     // The synthesiser set up for the voice, as SharpVox's TtsEngine sets it up
     // (ResetSynthVoice), with no offset to the pitch: the curve has it.
-    void set_up(SharpVox::KlattSynthesizerFP *s) const {
+    void set_up(SharpVox::Synthesizer *s) const {
         const SharpVox::VoiceData &v = voice_;
         auto hz = [](int f) { return int16_t(std::clamp(f, 100, 8000)); };
         int lo = v.LarynxOffset;
@@ -226,6 +235,7 @@ private:
         s->FryAmount = v.FryAmount;
         s->SubglottalAmt = v.SubglottalAmt;
         s->BreathAmt = v.BreathAmt;
+        s->IdentityProfile = v.IdentityProfile;
         s->OpenQuotient_set(v.OpenQuotient);
         s->OQStressLink = v.OQStressLink;
         s->OQF0Link = v.OQF0Link;
