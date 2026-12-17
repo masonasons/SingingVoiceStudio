@@ -491,22 +491,23 @@ private:
                      wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
         wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
         wxStaticText *said = new wxStaticText(&dlg, wxID_ANY, W(line));
-        said->Wrap(560);
-        outer->Add(said, 0, wxALL, 8);
+        said->Wrap(sized(&dlg, 560).x);
+        outer->Add(said);
+        new_group(&dlg, outer);
         std::string what = r.notes.empty() ? "The release says nothing of what is new." : r.notes;
-        wxTextCtrl *notes = new wxTextCtrl(&dlg, wxID_ANY, W(what), wxDefaultPosition, wxSize(560, 300),
+        wxTextCtrl *notes = new wxTextCtrl(&dlg, wxID_ANY, W(what), wxDefaultPosition, sized(&dlg, 560, 300),
                                            wxTE_MULTILINE | wxTE_READONLY);
         labelled(&dlg, outer, "What is new", notes, 1);
         wxBoxSizer *buttons = new wxBoxSizer(wxHORIZONTAL);
         wxString take = here ? "&Update now" : (r.download.empty() ? "Open the release &page" : "&Download in the browser");
         wxButton *get = new wxButton(&dlg, wxID_OK, take);
-        buttons->Add(get, 0, wxRIGHT, 8);
+        buttons->Add(get, 0, wxRIGHT, dlg.FromDIP(8));
         buttons->Add(new wxButton(&dlg, wxID_CANCEL, "&Not now"));
-        outer->Add(buttons, 0, wxALIGN_RIGHT | wxALL, 8);
+        new_group(&dlg, outer);
+        outer->Add(buttons, 0, wxALIGN_RIGHT);
         get->SetDefault();
         dlg.SetEscapeId(wxID_CANCEL);
-        dlg.SetSizerAndFit(outer);
-        dlg.CentreOnParent();
+        fit_window(&dlg, outer, false);
         // where the focus goes, so what is new is read the moment it opens:
         // once it is showing, as before that the default button takes it
         dlg.CallAfter([notes] {

@@ -42,15 +42,15 @@ enum {
     ID_ADD_WORD = wxID_HIGHEST + 1, ID_ADD_NOTE, ID_EDIT, ID_REMOVE,
     ID_UP, ID_DOWN, ID_LONGER, ID_SHORTER, ID_OCTAVE_UP, ID_OCTAVE_DOWN, ID_DOUBLE, ID_HALVE,
     ID_PLAY, ID_HEAR, ID_STOP, ID_KEYS,
-    ID_ADD_REST, ID_IMPORT, ID_EXPORT, ID_AUTO_PREVIEW, ID_PANTHERA, ID_EXPORT_TRACKS,
+    ID_ADD_REST, ID_IMPORT, ID_EXPORT, ID_APP_PREFERENCES, ID_EXPORT_TRACKS,
     ID_BAR_REST, ID_GOTO_BAR, ID_METRONOME, ID_PLAY_PAUSE, ID_PANES,
     ID_TRACK_NEW, ID_TRACK_BACKING, ID_TRACK_EDIT, ID_TRACK_REMOVE, ID_TRACK_MUTE, ID_TRACK_SOLO,
-    ID_TRACK_UP, ID_TRACK_DOWN, ID_PREVIEW_TIMER, ID_RECOVERY_TIMER, ID_ADD_CONTROLLER, ID_IMPORT_SETTINGS,
-    ID_APPEND, ID_OWN_PATH, ID_FOLLOW, ID_FOLLOW_TIMER, ID_EXPORT_TIMER,
-    ID_EXPORT_MIDI, ID_ADD_WORD_EXISTING, ID_OCTAVE_INSTRUMENTS, ID_ADD_TEXT,
+    ID_TRACK_UP, ID_TRACK_DOWN, ID_PREVIEW_TIMER, ID_RECOVERY_TIMER, ID_ADD_CONTROLLER,
+    ID_APPEND, ID_FOLLOW_TIMER, ID_EXPORT_TIMER, ID_WINDOW_TIMER,
+    ID_EXPORT_MIDI, ID_ADD_WORD_EXISTING, ID_ADD_TEXT,
     ID_TRACK_TRANSPOSE_UP, ID_TRACK_TRANSPOSE_DOWN, ID_TRACK_OCTAVE_UP, ID_TRACK_OCTAVE_DOWN, ID_SOUNDBANKS,
     ID_NOTE_TO_REST, ID_TRACK_LOUDER, ID_TRACK_QUIETER, ID_TRACK_PAN_LEFT, ID_TRACK_PAN_RIGHT,
-    ID_SHOW_UNFINISHED, ID_TRACK_CUT, ID_TRACK_COPY, ID_TRACK_PASTE, ID_CHECK_UPDATES, ID_CHECK_UPDATES_AT_START,
+    ID_TRACK_CUT, ID_TRACK_COPY, ID_TRACK_PASTE, ID_CHECK_UPDATES,
 };
 
 //: A beat is a quarter note, so a sixteenth is a quarter of a beat: the step
@@ -59,10 +59,6 @@ const double kSixteenth = 0.25;
 //: A nudge will not take a note below a thirty-second note. The floor only
 //: refuses; it never shortens the step to fit.
 const double kMinBeats = 0.125;
-//: the steps Ctrl+Shift and the arrows move a track's volume by, in per
-//: cent, and its pan by
-const int kVolumeStep = 1;
-const int kPanStep = 1;
 //: said after a Tempo track's name when asked for what it does not have
 const char *const kTempoTrackSaid = " holds only tempo and time signature changes, so it has no volume, pan, "
                                     "mute or solo";
@@ -74,6 +70,10 @@ const int kPreviewWait = 180;
 const int kFollowStep = 40;
 //: how often an export's progress window looks to see whether it was cancelled
 const int kExportPoll = 200;
+
+//: how long the window has had its new size before it is kept: a drag, or a
+//: window on its way to being maximized, is many sizes
+const int kWindowSettles = 500;
 
 const int kMaxUndo = 100;
 //: the most existing notes a word is offered, more than any word has syllables
@@ -173,11 +173,12 @@ std::optional<double> stepped_length(double beats, bool up) {
 // -- the window --------------------------------------------------------------------
 
 Studio::Studio(const std::string &path)
-    : wxFrame(nullptr, wxID_ANY, kAppName, wxDefaultPosition, wxSize(720, 560)),
+    : wxFrame(nullptr, wxID_ANY, kAppName, wxDefaultPosition, wxDefaultSize),
       preview_timer_(this, ID_PREVIEW_TIMER),
       recovery_timer_(this, ID_RECOVERY_TIMER),
       follow_timer_(this, ID_FOLLOW_TIMER),
-      export_timer_(this, ID_EXPORT_TIMER) {
+      export_timer_(this, ID_EXPORT_TIMER),
+      window_timer_(this, ID_WINDOW_TIMER) {
     song_ = fresh_song();
     Track first;
     first.name = "Voice 1";
@@ -188,6 +189,8 @@ Studio::Studio(const std::string &path)
     set_vocalwriter_own_path(settings_.vocalwriter_own_path);
     set_gm_octaves(settings_.octave_instruments);
     set_soundfonts(settings_.soundfonts);
+    start_on_voice(song_.tracks[0]);
+    player_.use(settings_.sound_device);
     mixer_ = std::make_shared<Mixer>();
     worker_ = std::make_unique<Worker>(this);
     worker_->on_error = [this](const std::string &msg) { say("engine error: " + W(msg)); };
@@ -195,10 +198,12 @@ Studio::Studio(const std::string &path)
     build();
     reset_history(true);
     build_menu();
+    place_window();
     Bind(wxEVT_TIMER, [this](wxTimerEvent &) { preview_now(preview_row_); }, ID_PREVIEW_TIMER);
     Bind(wxEVT_TIMER, [this](wxTimerEvent &) { write_copy(); }, ID_RECOVERY_TIMER);
     Bind(wxEVT_TIMER, [this](wxTimerEvent &) { follow(); }, ID_FOLLOW_TIMER);
     Bind(wxEVT_TIMER, [this](wxTimerEvent &) { export_progress(-1); }, ID_EXPORT_TIMER);
+    Bind(wxEVT_TIMER, [this](wxTimerEvent &) { keep_window(); }, ID_WINDOW_TIMER);
 
     // The engines answer in order, so the cheap things are asked for first.
     worker_->ask<std::vector<VoiceListing>>([] { return Registry::get().voices(); },
@@ -271,6 +276,60 @@ Studio::~Studio() {
     if (worker_) worker_->close();
 }
 
+//: The window as it was left, the size it had and maximized if it was, but
+//: always in the middle of the screen, wherever it had been moved to. Its size
+//: and place are set before it is maximized, so that is what it goes back to.
+void Studio::place_window() {
+    // until it is given a size of its own, one with every column in sight
+    wxSize size = settings_.window_width > 0 && settings_.window_height > 0
+                      ? FromDIP(wxSize(settings_.window_width, settings_.window_height))
+                      : sized(this, 840, 620);
+    size.DecTo(wxGetClientDisplayRect().GetSize());   // a smaller screen than last time
+    SetSize(size);
+    Centre();
+    opened_at_ = GetSize();
+    open_as_put(this, settings_.window_maximized);
+#ifdef __WXGTK__
+    first_restore_ = settings_.window_maximized;
+#endif
+    Bind(wxEVT_SIZE, [this](wxSizeEvent &e) {
+        e.Skip();
+        window_timer_.StartOnce(kWindowSettles);
+    });
+}
+
+//: Keeps how the window is for next time, as soon as it changes rather than on
+//: the way out, which a crash does not go by. Minimized it is still whatever
+//: it was before, and it never starts that way.
+void Studio::keep_window() {
+    if (IsIconized() || !IsShown()) return;
+    bool maximized = IsMaximized();
+    bool changed = maximized != settings_.window_maximized;
+    settings_.window_maximized = maximized;
+    bool own_size = !maximized;
+#ifdef __WXGTK__
+    // A maximized window's frame may be thinner than its own will be, and the
+    // size it goes back to is then out by the difference: put right now that
+    // it has its frame, or every such start would leave it a little bigger.
+    if (!maximized && first_restore_) {
+        first_restore_ = false;
+        wxSize off = GetSize() - opened_at_;
+        if (off != wxSize(0, 0) && std::abs(off.x) <= 40 && std::abs(off.y) <= 40) {
+            SetSize(opened_at_);
+            Centre();
+            own_size = false;
+        }
+    }
+#endif
+    if (own_size && (settings_.window_width > 0 || GetSize() != opened_at_)) {
+        wxSize size = ToDIP(GetSize());
+        changed = changed || size != wxSize(settings_.window_width, settings_.window_height);
+        settings_.window_width = size.x;
+        settings_.window_height = size.y;
+    }
+    if (changed) save_settings(settings_);
+}
+
 //: Back in the program, the keyboard is back in the list it was in, not on
 //: the window's first control, where the system would put it. Not while a
 //: dialog of the program's is what is active: it keeps the keyboard.
@@ -313,11 +372,13 @@ void Studio::build() {
     // The tracks come before the notes, so that Tab runs down the window in
     // the order the song is put together: which part, then what it sings.
     // Not single-select: several tracks are removed at once.
-    tracks_list_ = new ReportList(p, wxLC_REPORT, wxSize(-1, 110));
-    const std::pair<const char *, int> track_columns[] = {
-        {"Track", 150}, {"Voice", 160}, {"Volume", 70}, {"Pan", 90}, {"State", 90}};
-    int c = 0;
-    for (const auto &col : track_columns) tracks_list_->InsertColumn(c++, col.first, wxLIST_FORMAT_LEFT, col.second);
+    tracks_list_ = new ReportList(p, wxLC_REPORT, sized(p, -1, 110));
+    // the voice has the most to say: "DECtalk Betty, with voice changes"
+    tracks_list_->AddColumn("Track", 150, 2);
+    tracks_list_->AddColumn("Voice", 195, 4);
+    tracks_list_->AddColumn("Volume", 64);
+    tracks_list_->AddColumn("Pan", 70);
+    tracks_list_->AddColumn("State", 95, 1);
     tracks_list_->OnActivated([this] {
         wxCommandEvent e;
         on_track_edit(e);
@@ -329,16 +390,23 @@ void Studio::build() {
         std::unique_ptr<wxMenu> menu(track_menu());
         tracks_list_->PopupMenu(menu.get(), at);
     });
-    caption(p, outer, "Tracks", tracks_list_, 0);
+    // a taller window shows more of both, and three times as much of the notes
+    caption(p, outer, "Tracks", tracks_list_, 1);
+    new_group(p, outer);
 
     // not single-select: a phrase is copied, transposed or deleted as a
     // whole, and Shift with the arrow keys is how that is reached
     list_ = new ReportList(p, wxLC_REPORT);
-    const std::pair<const char *, int> columns[] = {{"Phonemes", 165}, {"Pitch", 55}, {"Beats", 150},
-                                                    {"Word", 95},      {"Bend", 90},  {"Mod", 80},
-                                                    {"Bar", 55},       {"Controls", 160}};
-    c = 0;
-    for (const auto &col : columns) list_->InsertColumn(c++, col.first, wxLIST_FORMAT_LEFT, col.second);
+    // as wide as what they hold, all of them in sight in the window as it
+    // first opens: "(voice change to DECtalk Betty)", "1.5, dotted quarter note"
+    list_->AddColumn("Phonemes", 180, 3);
+    list_->AddColumn("Pitch", 50);
+    list_->AddColumn("Beats", 150);
+    list_->AddColumn("Word", 85, 1);
+    list_->AddColumn("Bend", 65, 1);
+    list_->AddColumn("Mod", 50);
+    list_->AddColumn("Bar", 50);
+    list_->AddColumn("Controls", 110, 3);
     list_->OnActivated([this] {
         wxCommandEvent e;
         on_edit(e);
@@ -349,13 +417,14 @@ void Studio::build() {
         std::unique_ptr<wxMenu> menu(note_menu());
         list_->PopupMenu(menu.get(), at);
     });
-    caption(p, outer, "Notes", list_);
+    caption(p, outer, "Notes", list_, 3);
+    new_group(p, outer);
 
-    messages_ = new wxTextCtrl(p, wxID_ANY, "", wxDefaultPosition, wxSize(-1, 80),
+    messages_ = new wxTextCtrl(p, wxID_ANY, "", wxDefaultPosition, sized(p, -1, 80),
                                wxTE_MULTILINE | wxTE_READONLY | wxTE_DONTWRAP);
-    labelled(p, outer, "Messages", messages_, 1);
+    labelled(p, outer, "Messages", messages_, 0);
 
-    p->SetSizer(outer);
+    p->SetSizer(laid_out(p, outer));
     status_ = CreateStatusBar();
     sync_tracks(0);
     say("starting the engine");
@@ -430,13 +499,13 @@ wxMenu *Studio::track_menu() {
                   "Every note of the selected tracks down twelve semitones");
     track->AppendSeparator();
     track->Append(ID_TRACK_LOUDER, K("&Louder (Ctrl+Shift+Up on a track)"),
-                  W("The selected tracks' volume up " + std::to_string(kVolumeStep) + " per cent"));
+                  "The selected tracks' volume up by the step in Application preferences");
     track->Append(ID_TRACK_QUIETER, K("&Quieter (Ctrl+Shift+Down on a track)"),
-                  W("The selected tracks' volume down " + std::to_string(kVolumeStep) + " per cent"));
+                  "The selected tracks' volume down by the step in Application preferences");
     track->Append(ID_TRACK_PAN_RIGHT, K("Pan ri&ght (Ctrl+Shift+Right on a track)"),
-                  W("The selected tracks' pan " + std::to_string(kPanStep) + " to the right"));
+                  "The selected tracks' pan to the right by the step in Application preferences");
     track->Append(ID_TRACK_PAN_LEFT, K("Pan l&eft (Ctrl+Shift+Left on a track)"),
-                  W("The selected tracks' pan " + std::to_string(kPanStep) + " to the left"));
+                  "The selected tracks' pan to the left by the step in Application preferences");
     return track;
 }
 
@@ -462,6 +531,7 @@ void Studio::build_menu() {
     play->AppendSeparator();
     mi_metronome_ = play->AppendCheckItem(ID_METRONOME, K("&Metronome\tCtrl+M"),
                                           "Tick along with Play. Never written into an exported file.");
+    mi_metronome_->Check(settings_.keep_metronome && settings_.metronome_on);
 
     wxMenu *go = new wxMenu();
     go->Append(ID_GOTO_BAR, K("Go to &bar...\tCtrl+G"), "Jump to the first note in a bar");
@@ -509,39 +579,10 @@ void Studio::build_menu() {
     bar->Append(play, "&Play");
     bar->Append(go, "&Go");
     wxMenu *prefs = new wxMenu();
-    mi_auto_preview_ = prefs->AppendCheckItem(ID_AUTO_PREVIEW, K("&Preview notes as they change\tCtrl+Shift+P"),
-                                              "Hear a note whenever its pitch or length is nudged");
-    mi_auto_preview_->Check(settings_.auto_preview);
-    // the import settings each keep a key of their own too, Ctrl+Shift+E, L
-    // and D, which on_playback_shortcut answers
-    prefs->Append(ID_IMPORT_SETTINGS, K("&Import settings...\tCtrl+Shift+I"),
-                  "How a MIDI file comes in: the rests closed, and what the sung tracks keep of their velocities, "
-                  "volume changes and held vowels");
-    mi_octave_instruments_ = prefs->AppendCheckItem(
-        ID_OCTAVE_INSTRUMENTS,
-        K("Compensate for the different &octave of certain instruments when using GM Soundbank during playback and "
-          "export\tCtrl+Shift+O"),
-        "The GM Soundbank plays programs 29 - 32, 34, 36, 37, 53, 80, 86, 96, 100 and 101 an octave up, and 98 and "
-        "102 an octave down; the notes stay as they are, and SoundFonts play them as written");
-    mi_octave_instruments_->Check(settings_.octave_instruments);
-    mi_follow_ = prefs->AppendCheckItem(ID_FOLLOW, K("&Notes follow playback\tCtrl+Shift+F"),
-                                        "While the song plays, every track's cursor moves to the note being sung, "
-                                        "and stays there when it stops");
-    mi_follow_->Check(settings_.follow_playback);
-    mi_own_path_ = prefs->AppendCheckItem(ID_OWN_PATH, K("Sing VocalWriter's voices through its own &sequencer\tCtrl+Shift+V"),
-                                          "Sample for sample as VocalWriter 2.0 sang them; otherwise phrase by phrase, "
-                                          "as the other engines sing");
-    mi_own_path_->Check(settings_.vocalwriter_own_path);
-    mi_show_unfinished_ = prefs->AppendCheckItem(
-        ID_SHOW_UNFINISHED, K("Show &unfinished VocalWriter voices\tCtrl+Shift+U"),
-        "Offer Miles, Ellen1, Kae1, Sonny1, Ed1 and Cellos, which VocalWriter never finished, in the track "
-        "settings and controllers too");
-    mi_show_unfinished_->Check(settings_.show_unfinished_voices);
-    mi_check_updates_ = prefs->AppendCheckItem(ID_CHECK_UPDATES_AT_START, "Check for updates at s&tartup",
-                                               "Ask GitHub for a newer Singing Voice Studio whenever the program "
-                                               "starts, and offer it if there is one");
-    mi_check_updates_->Check(settings_.check_updates);
-    prefs->Append(ID_PANTHERA, K("Panthera &folder..."), "Where to find Panthera, for the MacinTalk voices");
+    // the settings it has that are on or off keep the keys they had when each
+    // was an item here, which on_playback_shortcut answers
+    prefs->Append(ID_APP_PREFERENCES, K("&Application preferences... (Ctrl+Shift+comma)"),
+                  "How the program works, whatever the song: starting up, playing, the voices, and importing MIDI");
     prefs->Append(ID_SOUNDBANKS, K("Sound&bank manager...\tCtrl+Shift+K"),
                   "Load SoundFonts to play with, and choose what plays the parts of an imported song that are not sung");
     bar->Append(prefs, "&Settings");
@@ -589,10 +630,10 @@ void Studio::build_menu() {
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { transpose_tracks(-kSemitone); }, ID_TRACK_TRANSPOSE_DOWN);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { transpose_tracks(kOctave); }, ID_TRACK_OCTAVE_UP);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { transpose_tracks(-kOctave); }, ID_TRACK_OCTAVE_DOWN);
-    Bind(wxEVT_MENU, [this](wxCommandEvent &) { nudge_tracks(kVolumeStep, 0); }, ID_TRACK_LOUDER);
-    Bind(wxEVT_MENU, [this](wxCommandEvent &) { nudge_tracks(-kVolumeStep, 0); }, ID_TRACK_QUIETER);
-    Bind(wxEVT_MENU, [this](wxCommandEvent &) { nudge_tracks(0, kPanStep); }, ID_TRACK_PAN_RIGHT);
-    Bind(wxEVT_MENU, [this](wxCommandEvent &) { nudge_tracks(0, -kPanStep); }, ID_TRACK_PAN_LEFT);
+    Bind(wxEVT_MENU, [this](wxCommandEvent &) { nudge_tracks(settings_.volume_step, 0); }, ID_TRACK_LOUDER);
+    Bind(wxEVT_MENU, [this](wxCommandEvent &) { nudge_tracks(-settings_.volume_step, 0); }, ID_TRACK_QUIETER);
+    Bind(wxEVT_MENU, [this](wxCommandEvent &) { nudge_tracks(0, settings_.pan_step); }, ID_TRACK_PAN_RIGHT);
+    Bind(wxEVT_MENU, [this](wxCommandEvent &) { nudge_tracks(0, -settings_.pan_step); }, ID_TRACK_PAN_LEFT);
     on(ID_PANES, &Studio::on_panes);
     on(ID_PLAY, &Studio::on_play);
     on(ID_PLAY_PAUSE, &Studio::on_play_stop);
@@ -609,22 +650,16 @@ void Studio::build_menu() {
     on(ID_EXPORT_TRACKS, &Studio::on_export_tracks);
     on(ID_EXPORT_MIDI, &Studio::on_export_midi);
     on(wxID_PREFERENCES, &Studio::on_song_settings);
-    on(ID_AUTO_PREVIEW, &Studio::on_auto_preview);
-    on(ID_PANTHERA, &Studio::on_panthera);
+    on(ID_APP_PREFERENCES, &Studio::on_preferences);
     on(ID_SOUNDBANKS, &Studio::on_soundbanks);
-    on(ID_IMPORT_SETTINGS, &Studio::on_import_settings);
-    on(ID_OWN_PATH, &Studio::on_own_path);
-    on(ID_OCTAVE_INSTRUMENTS, &Studio::on_octave_instruments);
-    on(ID_FOLLOW, &Studio::on_follow);
-    on(ID_SHOW_UNFINISHED, &Studio::on_show_unfinished);
-    on(ID_CHECK_UPDATES_AT_START, &Studio::on_check_updates_at_start);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { updater_->check(true); }, ID_CHECK_UPDATES);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { Close(); }, wxID_EXIT);
 }
 
 //: Ctrl+H and Ctrl+P (Option+H and Cmd+P on a Mac) played directly, without
-//: a menu activation announcement; and Ctrl+Shift+E, L and D, the import
-//: settings with keys of their own, which have no menu item to carry them.
+//: a menu activation announcement; and the keys of Application preferences
+//: and of those of its settings that are on or off, which have no menu item
+//: to carry them.
 void Studio::on_playback_shortcut(wxKeyEvent &evt) {
     int code = evt.GetKeyCode();
     bool mac = is_mac();
@@ -636,9 +671,25 @@ void Studio::on_playback_shortcut(wxKeyEvent &evt) {
     // CmdDown is the Control key on Windows and Command on a Mac
     if (evt.ShiftDown()) {
         bool keys = evt.CmdDown() && !evt.AltDown();
-        if (keys && code == 'E') on_remove_velocities(e);
-        else if (keys && code == 'L') on_remove_volumes(e);
-        else if (keys && code == 'D') on_plain_held(e);
+        const struct {
+            int key;
+            bool Settings::*setting;
+        } own[] = {{'P', &Settings::auto_preview},           {'F', &Settings::follow_playback},
+                   {'V', &Settings::vocalwriter_own_path},   {'U', &Settings::show_unfinished_voices},
+                   {'O', &Settings::octave_instruments},     {'E', &Settings::remove_note_velocities},
+                   {'L', &Settings::remove_volume_changes},  {'D', &Settings::plain_held_vowels}};
+        for (const auto &o : own)
+            if (keys && code == o.key) {
+                flip(o.setting);
+                return;
+            }
+        bool comma = code == ',';
+#ifdef __WXGTK__
+        // GTK gives what Shift makes of the key: < here, and ; on some keyboards
+        comma = comma || code == '<' || code == ';';
+#endif
+        if (keys && comma) on_preferences(e);
+        else if (keys && code == 'I') preferences(PreferencesDialog::kImporting, true);
         else evt.Skip();
         return;
     }
@@ -696,13 +747,26 @@ void Studio::on_song_settings(wxCommandEvent &) {
     });
 }
 
-//: A setting of the program, not of the song: saved at once.
-void Studio::on_auto_preview(wxCommandEvent &) {
-    bool on = mi_auto_preview_->IsChecked();
-    settings_.auto_preview = on;
-    bool kept = save_settings(settings_);
-    say(wxString("previewing notes as they change is ") + (on ? "on" : "off") +
-        (kept ? "" : ", for this sitting only: the settings file could not be written"));
+//: Application preferences, on the tab it was last left on.
+void Studio::on_preferences(wxCommandEvent &) { preferences(preferences_tab_, false); }
+
+//: The window itself, on a tab: Ctrl+Shift+I opens it on the import settings,
+//: which had one of their own, the keyboard on the first of them.
+void Studio::preferences(int tab, bool into) {
+    PreferencesDialog dlg(this, this, settings_, tab, into);
+    bool ok = dlg.ShowModal() == wxID_OK;
+    preferences_tab_ = dlg.tab();
+    if (!ok) return;
+    Settings now = settings_;   // what it has no say in, as the window's size, as it is now
+    dlg.apply(now);
+    take_settings(now);
+}
+
+//: One of the settings that are on or off, turned over by its own key.
+void Studio::flip(bool Settings::*setting) {
+    Settings now = settings_;
+    now.*setting = !(now.*setting);
+    take_settings(now);
 }
 
 namespace {
@@ -736,56 +800,111 @@ std::string Studio::rests_said() const {
                                         : "importing MIDI keeps every rest";
 }
 
-//: Settings of the program too: how a MIDI file comes in. What changed is
-//: said, the rests whether or not they did.
-void Studio::on_import_settings(wxCommandEvent &) {
-    ImportSettingsDialog dlg(this, settings_);
-    if (dlg.ShowModal() != wxID_OK) return;
-    Settings was = settings_;
-    dlg.apply(settings_);
+//: The program's settings, not the song's, as `now` has them, from the window
+//: or one of the keys: saved at once, what changed put to work, and said.
+void Studio::take_settings(const Settings &now) {
+    const Settings was = settings_;
+    settings_ = now;
+    if (now.keep_metronome) settings_.metronome_on = mi_metronome_->IsChecked();
     bool kept = save_settings(settings_);
-    std::string said = rests_said();
-    if (settings_.remove_note_velocities != was.remove_note_velocities)
-        said += std::string(". ") + velocities_said(settings_.remove_note_velocities);
-    if (settings_.remove_volume_changes != was.remove_volume_changes)
-        said += std::string(". ") + volumes_said(settings_.remove_volume_changes);
-    if (settings_.plain_held_vowels != was.plain_held_vowels)
-        said += std::string(". ") + held_said(settings_.plain_held_vowels);
-    say(W(said + (kept ? "" : ", for this sitting only: the settings file could not be written")));
+    std::vector<std::string> said;
+    auto changed = [&](auto setting) { return now.*setting != was.*setting; };
+
+    if (changed(&Settings::check_updates))
+        said.push_back(now.check_updates ? "a newer version is looked for whenever the program starts"
+                                         : "updates are looked for only from the Help menu");
+    if (changed(&Settings::auto_preview))
+        said.push_back(std::string("previewing notes as they change is ") + (now.auto_preview ? "on" : "off"));
+    if (changed(&Settings::start_voice) || changed(&Settings::start_voice_name))
+        said.push_back("new songs and tracks start with " + voice_name(now.start_voice));
+    if (changed(&Settings::volume_step))
+        said.push_back("the keys move a track's volume by " + std::to_string(now.volume_step) + " per cent");
+    if (changed(&Settings::pan_step))
+        said.push_back("the keys move a track's pan by " + std::to_string(now.pan_step));
+    if (changed(&Settings::follow_playback)) {
+        if (now.follow_playback && following_ && player_.playing()) follow_timer_.Start(kFollowStep);
+        if (!now.follow_playback) follow_timer_.Stop();
+        said.push_back(now.follow_playback
+                           ? "the notes follow playback: every track's cursor moves to the note being sung"
+                           : "the notes stay where they are while the song plays");
+    }
+    if (changed(&Settings::sound_device)) {
+        stop_audio();
+        player_.use(now.sound_device);
+        told_missing_ = false;
+        said.push_back("the program plays through " +
+                       (now.sound_device.empty() ? std::string("the system's own sound device") : now.sound_device));
+    }
+    if (changed(&Settings::metronome_volume)) {
+        if (mi_metronome_->IsChecked() && play_mix_.samples && player_.playing())
+            player_.swap(ticked(play_mix_), play_mix_.channels);
+        said.push_back("the metronome ticks at " + std::to_string(now.metronome_volume) + " per cent of its usual volume");
+    }
+    if (changed(&Settings::keep_metronome))
+        said.push_back(now.keep_metronome ? "the metronome is on or off at the start as it was left"
+                                          : "the metronome is off whenever the program starts");
+    // these two are changed on the engines' thread, between two renders, so no
+    // song is sung half one way and half the other
+    if (changed(&Settings::vocalwriter_own_path)) {
+        bool on = now.vocalwriter_own_path;
+        worker_->ask<bool>([on] {
+            set_vocalwriter_own_path(on);
+            return on;
+        }, [](bool) {});
+        said.push_back(on ? "VocalWriter's voices are sung through its own sequencer, as VocalWriter 2.0 sang them"
+                          : "VocalWriter's voices are sung phrase by phrase, as the other engines sing");
+    }
+    if (changed(&Settings::octave_instruments)) {
+        bool on = now.octave_instruments;
+        worker_->ask<bool>([on] {
+            set_gm_octaves(on);
+            return on;
+        }, [](bool) {});
+        said.push_back(on ? "the GM Soundbank plays the instruments it has an octave off where their notes are"
+                          : "the GM Soundbank plays every instrument as it sounds in the soundbank");
+    }
+    // a track or controller singing with one already keeps it, and shows it
+    if (changed(&Settings::show_unfinished_voices))
+        said.push_back(now.show_unfinished_voices
+                           ? "VocalWriter's unfinished voices, Miles, Ellen1, Kae1, Sonny1, Ed1 and Cellos, are offered "
+                             "with the others"
+                           : "VocalWriter's unfinished voices are hidden");
+    if (changed(&Settings::close_rests) || changed(&Settings::close_word_rests) ||
+        (now.close_rests && changed(&Settings::close_rests_beats)))
+        said.push_back(rests_said());
+    if (changed(&Settings::remove_note_velocities)) said.push_back(velocities_said(now.remove_note_velocities));
+    if (changed(&Settings::remove_volume_changes)) said.push_back(volumes_said(now.remove_volume_changes));
+    if (changed(&Settings::plain_held_vowels)) said.push_back(held_said(now.plain_held_vowels));
+    if (changed(&Settings::panthera_folder)) {
+        said.push_back("the MacinTalk voices are looked for " +
+                       (now.panthera_folder.empty() ? std::string("where Panthera's NVDA add-on puts them")
+                                                    : "in " + now.panthera_folder));
+        look_for_panthera();
+    }
+
+    std::string all;
+    for (const std::string &one : said) all += (all.empty() ? "" : ". ") + one;
+    if (!kept)
+        all += std::string(all.empty() ? "" : ", ") + "for this sitting only: the settings file could not be written";
+    if (!all.empty()) say(W(all));
+}
+
+//: The voice a new song or track starts with, on `t`; VocalWriter's first is
+//: what its program says already. By its name, if the engines have said what
+//: voices there are, as a song's voices are found.
+void Studio::start_on_voice(Track &t) const {
+    if (settings_.start_voice <= 0) return;
+    t.voice_id = settings_.start_voice;
+    if (!settings_.start_voice_name.empty()) t.voice_name = settings_.start_voice_name;
+    if (voices_.empty()) return;
+    Song one;
+    one.tracks = {t};
+    resolve_voice_names(one, voices_);
+    t = one.tracks[0];
 }
 
 //: the longest rest a MIDI import closes, or 0 to keep them all
 double Studio::rests_to_close() const { return settings_.close_rests ? settings_.close_rests_beats : 0.0; }
-
-//: A setting of the program too, turned on or off by Ctrl+Shift+E: whether
-//: a MIDI import removes the notes' own velocities from the sung tracks.
-void Studio::on_remove_velocities(wxCommandEvent &) {
-    bool on = !settings_.remove_note_velocities;
-    settings_.remove_note_velocities = on;
-    bool kept = save_settings(settings_);
-    say(wxString(velocities_said(on)) + (kept ? "" : ", for this sitting only: the settings file could not be written"));
-}
-
-//: A setting of the program too, turned on or off by Ctrl+Shift+L: whether
-//: a MIDI import removes the volume changes from the sung tracks' notes.
-void Studio::on_remove_volumes(wxCommandEvent &) {
-    bool on = !settings_.remove_volume_changes;
-    settings_.remove_volume_changes = on;
-    bool kept = save_settings(settings_);
-    say(wxString(volumes_said(on)) + (kept ? "" : ", for this sitting only: the settings file could not be written"));
-}
-
-//: A setting of the program too: whether the cursors follow the song as it plays.
-void Studio::on_follow(wxCommandEvent &) {
-    bool on = mi_follow_->IsChecked();
-    settings_.follow_playback = on;
-    bool kept = save_settings(settings_);
-    if (on && following_ && player_.playing()) follow_timer_.Start(kFollowStep);
-    if (!on) follow_timer_.Stop();
-    say(wxString(on ? "the notes follow playback: every track's cursor moves to the note being sung"
-                    : "the notes stay where they are while the song plays") +
-        (kept ? "" : ", for this sitting only: the settings file could not be written"));
-}
 
 //: Every track's cursor onto the row being sung, the notes list's too: the
 //: last row starting at or before the beat the song has reached. When the
@@ -815,98 +934,19 @@ void Studio::follow() {
     }
 }
 
-//: A setting of the program too, turned on or off by Ctrl+Shift+D: whether
-//: a vowel a MIDI import or Add word holds over several notes sings its
-//: first sound until the last of them.
-void Studio::on_plain_held(wxCommandEvent &) {
-    bool on = !settings_.plain_held_vowels;
-    settings_.plain_held_vowels = on;
-    bool kept = save_settings(settings_);
-    say(wxString(held_said(on)) + (kept ? "" : ", for this sitting only: the settings file could not be written"));
-}
-
-//: A setting of the program too: whether the GM Soundbank moves the
-//: instruments it has an octave off by that octave (gm_octaves). Changed on
-//: the engines' thread, between two renders.
-void Studio::on_octave_instruments(wxCommandEvent &) {
-    bool on = mi_octave_instruments_->IsChecked();
-    settings_.octave_instruments = on;
-    bool kept = save_settings(settings_);
-    worker_->ask<bool>([on] {
-        set_gm_octaves(on);
-        return on;
-    }, [](bool) {});
-    say(wxString(on ? "the GM Soundbank plays the instruments it has an octave off where their notes are"
-                    : "the GM Soundbank plays every instrument as it sounds in the soundbank") +
-        (kept ? "" : ", for this sitting only: the settings file could not be written"));
-}
-
-//: A setting of the program too: whether the voices VocalWriter never
-//: finished are offered in the track settings and controllers. A track or
-//: controller singing with one already keeps it, and still shows it.
-void Studio::on_show_unfinished(wxCommandEvent &) {
-    bool on = mi_show_unfinished_->IsChecked();
-    settings_.show_unfinished_voices = on;
-    bool kept = save_settings(settings_);
-    say(wxString(on ? "VocalWriter's unfinished voices, Miles, Ellen1, Kae1, Sonny1, Ed1 and Cellos, are offered "
-                      "with the others"
-                    : "VocalWriter's unfinished voices are hidden") +
-        (kept ? "" : ", for this sitting only: the settings file could not be written"));
-}
-
-//: A setting of the program too: whether GitHub is asked for a newer
-//: release whenever the program starts. Help > Check for updates asks
-//: either way.
-void Studio::on_check_updates_at_start(wxCommandEvent &) {
-    bool on = mi_check_updates_->IsChecked();
-    settings_.check_updates = on;
-    bool kept = save_settings(settings_);
-    say(wxString(on ? "a newer version is looked for whenever the program starts"
-                    : "updates are looked for only from the Help menu") +
-        (kept ? "" : ", for this sitting only: the settings file could not be written"));
-}
-
-//: A setting of the program too: whether VocalWriter's voices are sung
-//: through its own sequencer. Changed on the engines' thread, between two
-//: renders, so no song is sung half one way and half the other.
-void Studio::on_own_path(wxCommandEvent &) {
-    bool on = mi_own_path_->IsChecked();
-    settings_.vocalwriter_own_path = on;
-    bool kept = save_settings(settings_);
-    worker_->ask<bool>([on] {
-        set_vocalwriter_own_path(on);
-        return on;
-    }, [](bool) {});
-    say(wxString(on ? "VocalWriter's voices are sung through its own sequencer, as VocalWriter 2.0 sang them"
-                    : "VocalWriter's voices are sung phrase by phrase, as the other engines sing") +
-        (kept ? "" : ", for this sitting only: the settings file could not be written"));
-}
-
-//: Where Panthera is. MacinTalk looks again at once, and what it finds is
-//: said: the voices it has now, or why it has none.
-void Studio::on_panthera(wxCommandEvent &) {
-    PantheraDialog dlg(this, settings_.panthera_folder);
-    if (dlg.ShowModal() != wxID_OK) return;
-    std::string folder = dlg.folder();
-    if (folder == settings_.panthera_folder) return;
-    if (!folder.empty() && !dir_exists(folder)) {
-        say(W("there is no folder called " + folder));
-        return;
-    }
-    settings_.panthera_folder = folder;
-    bool kept = save_settings(settings_);
-    set_macintalk_folder(folder);
+//: MacinTalk looks again at once where Panthera is said to be, and what it
+//: finds is said: the voices it has now, or why it has none.
+void Studio::look_for_panthera() {
+    set_macintalk_folder(settings_.panthera_folder);
     // phrases already sung by MacinTalk may have been sung by another copy
     mixer_ = std::make_shared<Mixer>();
     worker_->ask<std::vector<VoiceListing>>([] { return Registry::get().voices(); },
                                             [this](std::vector<VoiceListing> v) { set_voices(v); });
     worker_->ask<std::vector<std::string>>([] { return Registry::get().status(); },
-                                           [this, kept](std::vector<std::string> lines) {
+                                           [this](std::vector<std::string> lines) {
                                                status_lines_ = lines;
                                                for (const std::string &line : lines)
                                                    if (line.rfind("MacinTalk", 0) == 0) say(W(line));
-                                               if (!kept)
-                                                   say("for this sitting only: the settings file could not be written");
                                            });
 }
 
@@ -993,8 +1033,9 @@ void Studio::on_keys(wxCommandEvent &) {
         "Ctrl+Up or Ctrl+Down on a track  reorder the parts",
         "Alt+Up or Alt+Down on a track  transpose every note of the selected tracks a semitone, Alt+Shift+Up or "
         "Alt+Shift+Down an octave",
-        "Ctrl+Shift+Up or Ctrl+Shift+Down on a track  the volume of the selected tracks 1 per cent up or down, "
-        "Ctrl+Shift+Right or Ctrl+Shift+Left  their pan 1 to the right or left",
+        "Ctrl+Shift+Up or Ctrl+Shift+Down on a track  the volume of the selected tracks up or down, "
+        "Ctrl+Shift+Right or Ctrl+Shift+Left  their pan to the right or left: how far is set in Application "
+        "preferences",
         "Ctrl+A on a track  select every track",
         "Ctrl+W  add a word after the selected note, or at the end",
         "Ctrl+Shift+W  add a word to the notes already there, from the selected one on",
@@ -1035,6 +1076,8 @@ void Studio::on_keys(wxCommandEvent &) {
         "Ctrl+Shift+N  start an empty song",
         "Ctrl+O open a project, Ctrl+S save it",
         "Ctrl+,  song settings: tempo, time signature, consonants, reverb, voice controls",
+        "Ctrl+Shift+comma  Application preferences: how the program works, whatever the song, on four tabs, "
+        "General, Playback, Voices and Importing. Ctrl+Tab goes from one to the next",
         "Ctrl+I  import a MIDI file or a VocalWriter song. A MIDI file's parts without words are played by "
         "the default soundbank: the GM Soundbank, VocalWriter's own instruments, as VocalWriter played them, "
         "unless a SoundFont is chosen in the Soundbank manager. A VocalWriter song's instruments are always "
@@ -1043,7 +1086,7 @@ void Studio::on_keys(wxCommandEvent &) {
         "own, and choose the default soundbank",
         "Ctrl+Shift+A  append a MIDI file: its parts under the song's tracks, its tempo and time signature in "
         "place of the song's",
-        "Ctrl+Shift+I  the import settings: which rests importing MIDI closes, and what the sung tracks keep of "
+        "Ctrl+Shift+I  the Importing tab of Application preferences: which rests importing MIDI closes, and what the sung tracks keep of "
         "their velocities, volume changes and held vowels",
         "Ctrl+Shift+E  whether importing MIDI removes the note velocities from the sung tracks",
         "Ctrl+Shift+L  whether importing MIDI removes the volume changes from the sung tracks",
@@ -1071,13 +1114,14 @@ void Studio::on_keys(wxCommandEvent &) {
     wxDialog dlg(this, wxID_ANY, "Keys", wxDefaultPosition, wxDefaultSize,
                  wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
-    wxTextCtrl *list = new wxTextCtrl(&dlg, wxID_ANY, text, wxDefaultPosition, wxSize(560, 360),
+    wxTextCtrl *list = new wxTextCtrl(&dlg, wxID_ANY, text, wxDefaultPosition, sized(&dlg, 560, 360),
                                       wxTE_MULTILINE | wxTE_READONLY | wxTE_DONTWRAP);
     labelled(&dlg, outer, "Keys", list, 1);
     wxButton *close = new wxButton(&dlg, wxID_CANCEL, "Close");
-    outer->Add(close, 0, wxALIGN_RIGHT | wxALL, 8);
+    new_group(&dlg, outer);
+    outer->Add(close, 0, wxALIGN_RIGHT);
     dlg.SetEscapeId(wxID_CANCEL);
-    dlg.SetSizerAndFit(outer);
+    fit_window(&dlg, outer, false);
     list->SetFocus();
     list->SetInsertionPoint(0);
     dlg.ShowModal();
@@ -1105,7 +1149,7 @@ void Studio::ready(const std::vector<std::string> &lines) {
     for (const std::string &report : unseen_crash_reports())
         say(W("the program crashed last time, and wrote down where: " + report +
               ". Sending that file along with what you were doing will help find it."));
-    say(W("this is build " + build_stamp()));
+    say(W(std::string(kAppName) + ", " + build_stamp()));
     VwAssets &a = VwAssets::get();
     if (a.ok() && !a.has_bank())
         // Without GMBank the voices built on its wavetables cannot be chosen,
@@ -1238,8 +1282,8 @@ void Studio::on_track_key(wxKeyEvent &evt) {
     if (evt.AltDown() && !evt.ControlDown() && (code == WXK_UP || code == WXK_DOWN))
         transpose_tracks((code == WXK_UP ? 1 : -1) * (evt.ShiftDown() ? kOctave : kSemitone));
     else if (evt.ControlDown() && evt.ShiftDown() && !evt.AltDown() && arrow)
-        nudge_tracks(code == WXK_UP ? kVolumeStep : code == WXK_DOWN ? -kVolumeStep : 0,
-                     code == WXK_RIGHT ? kPanStep : code == WXK_LEFT ? -kPanStep : 0);
+        nudge_tracks(code == WXK_UP ? settings_.volume_step : code == WXK_DOWN ? -settings_.volume_step : 0,
+                     code == WXK_RIGHT ? settings_.pan_step : code == WXK_LEFT ? -settings_.pan_step : 0);
     else if (evt.ControlDown() && (code == WXK_UP || code == WXK_DOWN))
         move_tracks(code == WXK_UP ? -1 : 1);
     else if (evt.ControlDown() && !evt.ShiftDown() && !evt.AltDown() && code == 'A')
@@ -1403,6 +1447,7 @@ void Studio::on_track_new(wxCommandEvent &) {
         Track t;
         t.name = track_name();
         t.program = track().program;
+        start_on_voice(t);
         song_.tracks.insert(song_.tracks.begin() + current_ + 1, t);
         touch();
         sync_tracks(current_ + 1);
@@ -2330,7 +2375,7 @@ void Studio::on_note_to_rest(wxCommandEvent &) {
 void Studio::on_add_controller(wxCommandEvent &) {
     if (!takes_notes()) return;
     undoable("add controller", [&] {
-        ControllerDialog dlg(this, this, Note::tempo_change(0), voice_at(insertion_point()));
+        ControllerDialog dlg(this, this, Note::tempo_change(0), voice_at(insertion_point()), true);
         if (dlg.ShowModal() != wxID_OK) return;
         Note c = dlg.result();
         if (c.tempo <= 0 && !c.sig && !c.voice_id && !c.pan && c.controls.empty()) {
@@ -2389,7 +2434,7 @@ void Studio::on_edit(wxCommandEvent &) {
             return;
         }
         if (notes()[size_t(i)].controller) {
-            ControllerDialog dlg(this, this, notes()[size_t(i)], voice_at(i));
+            ControllerDialog dlg(this, this, notes()[size_t(i)], voice_at(i), false);
             if (dlg.ShowModal() != wxID_OK) return;
             notes()[size_t(i)] = dlg.result();
             touch();
@@ -2463,7 +2508,8 @@ RenderRequest Studio::playback(double start) { return request(nullptr, start); }
 std::shared_ptr<const std::vector<float>> Studio::ticked(const Mixed &res) const {
     if (!mi_metronome_->IsChecked() || !res.samples) return res.samples;
     auto y = std::make_shared<std::vector<float>>(*res.samples);
-    with_metronome(*y, res.channels, song_.clock(), song_.meter(), play_from_, res.lead);
+    with_metronome(*y, res.channels, song_.clock(), song_.meter(), play_from_, res.lead,
+                   settings_.metronome_volume / 100.0);
     return y;
 }
 
@@ -2532,6 +2578,10 @@ void Studio::lookup(const std::vector<std::string> &words,
 void Studio::on_metronome(wxCommandEvent &) {
     // into the song playing, or out of it, from where it has got to
     if (play_mix_.samples && player_.playing()) player_.swap(ticked(play_mix_), play_mix_.channels);
+    if (settings_.keep_metronome) {
+        settings_.metronome_on = mi_metronome_->IsChecked();
+        save_settings(settings_);
+    }
     if (!mi_metronome_->IsChecked()) {
         say("metronome off");
         return;
@@ -2686,6 +2736,10 @@ void Studio::play_audio(const Mixed &res, bool quiet) {
         return;
     }
     if (!player_.play(res.samples, res.channels)) say("cannot play: no sound device would open");
+    // once, not at every note heard, and again if it goes a second time
+    else if (player_.missing() && !told_missing_)
+        say(W(settings_.sound_device + " is not connected, so the system's own sound device plays instead"));
+    told_missing_ = player_.missing();
 }
 
 void Studio::stop_audio() {
@@ -3124,6 +3178,7 @@ void Studio::on_new(wxCommandEvent &) {
     Track t;
     t.name = "Voice 1";
     t.program = track().program;
+    start_on_voice(t);
     song_.tracks = {t};
     path_.clear();
     import_name_.clear();
@@ -3623,7 +3678,9 @@ void Studio::open_sound(const std::string &path) {
         cannot_load(path, why);
         return;
     }
-    take(backing_song(path), "");
+    Song song = backing_song(path);
+    start_on_voice(song.tracks[0]);
+    take(song, "");
     import_name_ = base_name(strip_extension(path));
     show_title();
     say(W("opened " + base_name(path) + " as a backing track under Voice 1, at half volume, from the start of "
@@ -3675,6 +3732,8 @@ void Studio::on_close(wxCloseEvent &evt) {
     recovery_timer_.Stop();
     follow_timer_.Stop();
     export_timer_.Stop();
+    window_timer_.Stop();
+    keep_window();
     worker_->close();
     // closing properly is what says the kept copy is not needed
     recovery_clear();

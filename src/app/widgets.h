@@ -17,6 +17,7 @@
 #pragma once
 
 #include <functional>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -44,9 +45,22 @@ std::string U(const wxString &s);
 //: changed; wx reads the accelerator after the tab itself, and already
 //: puts Ctrl on the Command key on a Mac.
 wxString K(const char *label);
+//: Called once, before any window: has every window that comes up over another
+//: open in the middle of the screen, as the main one does, wherever that has
+//: been moved to. The system's own are among them, its messages and pickers.
+void centre_windows();
+//: Called before a window is shown, once it has its size and place: has it
+//: open there, or maximized, and go back there from being maximized.
+void open_as_put(wxTopLevelWindow *window, bool maximized);
 //: True on macOS, where some keys are the system's own (Cmd+H hides the
 //: program) and have to be given up.
 bool is_mac();
+
+//: A size as it is at Windows' usual text, made right for the text `window`
+//: has: `x` goes by how wide its letters are and `y` by how tall, so that what
+//: is written still fits where the text is larger, as it is on Linux, on a
+//: display scaled up, or chosen so. -1 stays -1.
+wxSize sized(const wxWindow *window, int x, int y = -1);
 
 #if SVS_NATIVE_LISTCTRL
 //: A report list. wx.ListCtrl is native, and accessible, on Windows.
@@ -64,6 +78,13 @@ public:
     bool SetItem(long index, int column, const wxString &label);
     int GetItemCount() const { return int(wxDataViewListCtrl::GetItemCount()); }
 #endif
+    //: A column, after the others, no narrower than `width` (sized). What room
+    //: the list has over goes to the columns by their `share` of it, up to
+    //: twice the width: any more would only set what a row says far apart, for
+    //: whoever sees a part of the screen at a time. One dragged to another
+    //: width is left as it was put, and so are the rest.
+    void AddColumn(const wxString &heading, int width, int share = 0);
+
     std::vector<int> SelectedRows() const;
     int FirstSelected() const;
     //: the row the keyboard is on, or -1
@@ -99,6 +120,16 @@ public:
     class Named *caption_named = nullptr;
 
 private:
+    struct Column {
+        int least, share;
+        int given;   // the width spread gave it, or 0
+    };
+    std::vector<Column> columns_;
+    bool dragged_ = false, resized_ = false;
+    void on_resized(wxSizeEvent &evt);
+    void spread();
+    int width_of(int column) const;
+    void set_width(int column, int width);
     std::function<void(int)> checked_;
     bool setting_ = false;
 #if !SVS_NATIVE_LISTCTRL
@@ -135,19 +166,65 @@ public:
 };
 #endif
 
-//: A caption beside a control, and the same words to a screen reader.
+//: A caption beside a control, and the same words to a screen reader. A box of
+//: several lines has its caption above it instead, and then `proportion` is
+//: its share of the window's height, where for any other control it is of the
+//: row's width.
 wxWindow *labelled(wxWindow *parent, wxSizer *sizer, const wxString &label, wxWindow *ctrl,
                    int proportion = 0, const wxString &hint = "");
 //: Grey a captioned control and its caption together: a screen reader reads
 //: the caption of a greyed control as text of the window's own.
 void enable_labelled(wxWindow *ctrl, bool on);
+//: Has a window about to be shown start with the keyboard on `choice`. GTK
+//: has it on OK instead if it is only asked to focus it.
+void start_on(wxChoice *choice);
 //: A field's text selected whenever the keyboard is put on it, so that what
 //: is typed replaces it; not on a click, which places the caret. A spin
 //: control given a caption (labelled) is one already.
 void select_on_focus(wxWindow *field);
+//: A box for a number made `width` wide (sized), or what its two buttons and
+//: the longest number here, -1200, need if that is more: the same for each.
+void fit_number(wxSpinCtrl *box, int width);
+//: Has `fn` called as the keyboard leaves a field, while what was typed is
+//: still in it.
+void on_leaving(wxWindow *field, std::function<void()> fn);
 //: A caption above a control that fills the window, such as a list.
 ReportList *caption(wxWindow *parent, wxSizer *sizer, const wxString &label, ReportList *ctrl,
                     int proportion = 1);
+// How the windows are laid out. A window's contents are one column: fields
+// (labelled), lists (caption) and what goes between them, a little apart, with
+// more room between one group of them and the next. fit_window lines the fields
+// up, all starting where the widest caption ends, a long one going on to
+// another line: its words stay one text, as a screen reader finds it.
+
+//: A button or a tick box, in a row of its own.
+void put(wxSizer *sizer, wxWindow *control);
+//: Several side by side, or, with `under_field`, below the field before them.
+void put(wxSizer *sizer, std::initializer_list<wxWindow *> controls, bool under_field = false);
+//: One beside a captioned field, as Browse is.
+void put_beside(wxWindow *field, wxWindow *control);
+//: Room before another group of fields.
+void new_group(wxWindow *window, wxSizer *sizer);
+//: Where the fields a tick box turns on go: set in from it, to be seen to be
+//: its own.
+wxSizer *under_tick(wxWindow *window, wxSizer *sizer);
+//: A tick box's words on as many lines as it takes to be no wider than
+//: `width` (sized).
+void wrap_tick(wxCheckBox *box, int width);
+//: Has every caption in `sizer` take the same room, so that the fields start
+//: one below the other. Gives it back.
+wxSizer *line_up(wxWindow *window, wxSizer *sizer);
+//: The same, with the room every window has round its contents: the sizer to
+//: give the window.
+wxSizer *laid_out(wxWindow *window, wxSizer *sizer);
+//: Gives a dialog its contents, laid_out, with OK and Cancel below them
+//: unless it has buttons of its own, and the size they need.
+void fit_window(wxDialog *dialog, wxSizer *sizer, bool ok_cancel = true);
+
+//: The size a dialog needs now that something in it is shown or hidden, and
+//: the middle of the screen again, unless it has been moved from there.
+void refit(wxDialog *dialog);
+
 //: Change a captioned list's label and what is read out with it, together.
 void relabel(ReportList *ctrl, const wxString &label);
 //: Ask a screen reader to read a row again after its contents changed.

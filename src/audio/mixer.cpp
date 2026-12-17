@@ -407,8 +407,8 @@ const Track *in_song(const Song &song, const Track *t) {
 }  // namespace
 
 void with_metronome(std::vector<float> &y, int channels, const Clock &clock, const Meter &meter,
-                    double start, double lead) {
-    const double kClickHz = 1000.0, kAccentHz = 1600.0, kLevel = 0.22;
+                    double start, double lead, double level) {
+    const double kClickHz = 1000.0, kAccentHz = 1600.0, kLevel = 0.22 * level;
     std::vector<float> plain = click(kClickHz, kLevel), accent = click(kAccentHz, kLevel * 1.4);
     size_t n = y.size() / size_t(channels);
     std::vector<float> ticks(n, 0.0f);

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <ctime>
+#include <limits>
 
 #include <json.hpp>
 
@@ -88,6 +89,37 @@ Settings load_settings() {
         }
     if (doc.contains("default_soundbank") && doc["default_soundbank"].is_string())
         s.default_soundbank = doc["default_soundbank"].get<std::string>();
+    // one that is not there, or makes no sense, leaves its default standing
+    auto whole = [&doc](const char *key, int lo, int hi, int *out) {
+        if (!doc.contains(key) || !doc[key].is_number_integer()) return;
+        long long v = doc[key].get<long long>();
+        if (v >= lo && v <= hi) *out = int(v);
+    };
+    auto ticked = [&doc](const char *key, bool *out) {
+        if (doc.contains(key) && doc[key].is_boolean()) *out = doc[key].get<bool>();
+    };
+    auto text = [&doc](const char *key, std::string *out) {
+        if (doc.contains(key) && doc[key].is_string()) *out = doc[key].get<std::string>();
+    };
+    whole("start_voice", 0, std::numeric_limits<int>::max(), &s.start_voice);
+    text("start_voice_name", &s.start_voice_name);
+    whole("volume_step", 1, kMaxVolumeStep, &s.volume_step);
+    whole("pan_step", 1, kMaxPanStep, &s.pan_step);
+    text("sound_device", &s.sound_device);
+    whole("metronome_volume", kMinMetronome, kMaxMetronome, &s.metronome_volume);
+    ticked("keep_metronome", &s.keep_metronome);
+    ticked("metronome_on", &s.metronome_on);
+    if (doc.contains("window_maximized") && doc["window_maximized"].is_boolean())
+        s.window_maximized = doc["window_maximized"].get<bool>();
+    if (doc.contains("window_size") && doc["window_size"].is_array() && doc["window_size"].size() == 2 &&
+        doc["window_size"][0].is_number_integer() && doc["window_size"][1].is_number_integer()) {
+        long long w = doc["window_size"][0].get<long long>(), h = doc["window_size"][1].get<long long>();
+        // one that could be a window's; the screen it opens on has its say too
+        if (w >= 200 && h >= 150 && w <= 30000 && h <= 30000) {
+            s.window_width = int(w);
+            s.window_height = int(h);
+        }
+    }
     return s;
 }
 
@@ -112,6 +144,18 @@ bool save_settings(const Settings &s) {
     for (const SoundFontFile &f : s.soundfonts) fonts.push_back({{"path", f.path}, {"slot", f.slot}});
     doc["soundfonts"] = fonts;
     if (!s.default_soundbank.empty()) doc["default_soundbank"] = s.default_soundbank;
+    if (s.start_voice > 0) {
+        doc["start_voice"] = s.start_voice;
+        if (!s.start_voice_name.empty()) doc["start_voice_name"] = s.start_voice_name;
+    }
+    doc["volume_step"] = s.volume_step;
+    doc["pan_step"] = s.pan_step;
+    if (!s.sound_device.empty()) doc["sound_device"] = s.sound_device;
+    doc["metronome_volume"] = s.metronome_volume;
+    doc["keep_metronome"] = s.keep_metronome;
+    if (s.keep_metronome) doc["metronome_on"] = s.metronome_on;
+    doc["window_maximized"] = s.window_maximized;
+    if (s.window_width > 0 && s.window_height > 0) doc["window_size"] = {s.window_width, s.window_height};
     return write_text(in_folder("settings.json"), doc.dump(1) + "\n");
 }
 

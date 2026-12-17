@@ -216,22 +216,17 @@ private:
     void mix(const RenderRequest &req, std::function<void(Mixed)> done);
     void render(const RenderRequest &req, const std::string &out, std::function<bool(double)> progress,
                 std::function<void(RenderResult)> done);
-    void on_auto_preview(wxCommandEvent &);
-    void on_panthera(wxCommandEvent &);
+    void on_preferences(wxCommandEvent &);
+    void preferences(int tab, bool into);
+    void flip(bool Settings::*setting);
+    void take_settings(const Settings &now);
+    void look_for_panthera();
+    void start_on_voice(Track &t) const;
     void on_soundbanks(wxCommandEvent &);
     int soundbank_slot();
     std::string soundbank_name(int slot) const;
-    void on_import_settings(wxCommandEvent &);
     std::string rests_said() const;
     double rests_to_close() const;
-    void on_remove_velocities(wxCommandEvent &);
-    void on_remove_volumes(wxCommandEvent &);
-    void on_own_path(wxCommandEvent &);
-    void on_plain_held(wxCommandEvent &);
-    void on_octave_instruments(wxCommandEvent &);
-    void on_show_unfinished(wxCommandEvent &);
-    void on_check_updates_at_start(wxCommandEvent &);
-    void on_follow(wxCommandEvent &);
     void follow();
     void preview_note(int i);
     void preview_now(int i);
@@ -296,6 +291,8 @@ private:
     void imported_words(std::vector<ImportedPart> parts,
                         const std::map<std::string, std::vector<std::string>> &found, size_t pending);
     void on_close(wxCloseEvent &evt);
+    void place_window();
+    void keep_window();
 
     Song song_;
     int current_ = 0;
@@ -316,7 +313,17 @@ private:
     std::string outside_waiting_;
     bool dirty_ = false;
     Settings settings_;
-    wxTimer preview_timer_, recovery_timer_, follow_timer_, export_timer_;
+    //: the tab Application preferences was last left on
+    int preferences_tab_ = 0;
+    //: it has been said that the sound device chosen is not there
+    bool told_missing_ = false;
+    wxTimer preview_timer_, recovery_timer_, follow_timer_, export_timer_, window_timer_;
+    //: the size the window opened at, which is nobody's choice until it changes
+    wxSize opened_at_;
+#ifdef __WXGTK__
+    //: it opened maximized, and has not had its own size yet
+    bool first_restore_ = false;
+#endif
     //: an export's progress window, while there is one, and its Cancel
     wxProgressDialog *exporting_ = nullptr;
     std::shared_ptr<std::atomic<bool>> export_cancel_;
@@ -352,12 +359,6 @@ private:
     wxStatusBar *status_ = nullptr;
     wxMenuItem *mi_play_ = nullptr;
     wxMenuItem *mi_metronome_ = nullptr;
-    wxMenuItem *mi_auto_preview_ = nullptr;
-    wxMenuItem *mi_own_path_ = nullptr;
-    wxMenuItem *mi_octave_instruments_ = nullptr;
-    wxMenuItem *mi_follow_ = nullptr;
-    wxMenuItem *mi_show_unfinished_ = nullptr;
-    wxMenuItem *mi_check_updates_ = nullptr;
     wxMenuItem *mi_undo_ = nullptr;
     wxMenuItem *mi_redo_ = nullptr;
     bool relabel_pending_ = false;
