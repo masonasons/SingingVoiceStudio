@@ -1,10 +1,13 @@
 #include "app/widgets.h"
 
 #include <algorithm>
+#include <cstring>
 
+#include <wx/display.h>
 #if defined(__WXMSW__)
 #include <windows.h>
 #include <commctrl.h>
+#include <wx/msw/private.h>
 #elif defined(__WXGTK__)
 #include <gtk/gtk.h>
 #endif
@@ -38,6 +41,15 @@ wxString K(const char *label) {
     swap("Ctrl", "Cmd");
     swap("Alt", "Option");
     return W(head + tail);
+}
+
+// How wide and how tall these are in Windows' usual text, Segoe UI at 9 points.
+const char *const kSample = "abcdefghijklmnopqrstuvwxyz0123456789";
+const int kSampleWide = 215, kSampleTall = 15;
+
+wxSize sized(const wxWindow *window, int x, int y) {
+    wxSize has = window->GetTextExtent(kSample);
+    return {x < 0 ? x : wxMulDivInt32(x, has.x, kSampleWide), y < 0 ? y : wxMulDivInt32(y, has.y, kSampleTall)};
 }
 
 #ifdef __WXGTK__
@@ -83,16 +95,197 @@ void open_as_put(wxTopLevelWindow *window, bool maximized) {
                           G_CONNECT_AFTER);
     window->Maximize();
 }
+// The middle of the screen the window it came up over is on, its frame and all.
+static void put_in_middle(GtkWindow *window) {
+    GtkWindow *over = gtk_window_get_transient_for(window);
+    GdkWindow *own = gtk_widget_get_window(GTK_WIDGET(window));
+    GdkWindow *under = over ? gtk_widget_get_window(GTK_WIDGET(over)) : nullptr;
+    if (!own || !under) return;
+    GdkRectangle room, frame;
+    gdk_monitor_get_workarea(gdk_display_get_monitor_at_window(gdk_window_get_display(under), under), &room);
+    gdk_window_get_frame_extents(own, &frame);
+    int x = room.x + std::max(0, (room.width - frame.width) / 2);
+    int y = room.y + std::max(0, (room.height - frame.height) / 2);
+    if (std::abs(x - frame.x) > 1 || std::abs(y - frame.y) > 1) gtk_window_move(window, x, y);
+}
+
+// Asked for as the window is made, and seen to once it is there: not every
+// window manager asks where a dialog wants to be. On Wayland a program has no
+// say in it, and the desktop puts a dialog over the window it came from.
+static int centring;   // what the handler below is known by
+static gboolean centre_shown(GSignalInvocationHint *, guint, const GValue *values, gpointer) {
+    GObject *shown = G_OBJECT(g_value_get_object(values));
+    if (!GTK_IS_WINDOW(shown) || !gtk_window_get_transient_for(GTK_WINDOW(shown)) ||
+        gtk_window_get_window_type(GTK_WINDOW(shown)) != GTK_WINDOW_TOPLEVEL)
+        return TRUE;
+    gtk_window_set_position(GTK_WINDOW(shown), GTK_WIN_POS_CENTER);
+    g_signal_connect_after(shown, "map-event", G_CALLBACK(+[](GtkWidget *window, GdkEvent *, gpointer own) -> gboolean {
+                               put_in_middle(GTK_WINDOW(window));
+                               g_signal_handlers_disconnect_by_data(window, own);
+                               return FALSE;
+                           }),
+                           &centring);
+    return TRUE;   // and the next one
+}
+
+void centre_windows() {
+    g_type_class_ref(GTK_TYPE_WIDGET);
+    g_signal_add_emission_hook(g_signal_lookup("show", GTK_TYPE_WIDGET), 0, centre_shown, nullptr, nullptr);
+}
 #else
+#ifdef __WXMSW__
+// Whether a window is one that comes up over another, and not the main one, a
+// menu or a tip. A dialog of the system's may have none it came up over, and is
+// known by its class.
+static bool centred_here(HWND window) {
+    if (GetAncestor(window, GA_ROOT) != window || (GetWindowLongPtrW(window, GWL_STYLE) & WS_CAPTION) != WS_CAPTION)
+        return false;
+    wchar_t kind[8] = L"";
+    GetClassNameW(window, kind, 8);
+    return GetWindow(window, GW_OWNER) || wcscmp(kind, L"#32770") == 0;
+}
+
+// The middle of the screen the window it came up over is on.
+static void put_in_middle(HWND window) {
+    HWND over = GetWindow(window, GW_OWNER);
+    MONITORINFO screen = {sizeof screen};
+    RECT at;
+    if (!GetMonitorInfoW(MonitorFromWindow(over ? over : window, MONITOR_DEFAULTTONEAREST), &screen) ||
+        !GetWindowRect(window, &at))
+        return;
+    const RECT &room = screen.rcWork;
+    int x = room.left + std::max(0L, (room.right - room.left - (at.right - at.left)) / 2);
+    int y = room.top + std::max(0L, (room.bottom - room.top - (at.bottom - at.top)) / 2);
+    if (x != at.left || y != at.top)
+        SetWindowPos(window, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+}
+
+// Before it is seen, the first time it comes to the front.
+static LRESULT CALLBACK coming_up(int code, WPARAM window, LPARAM more) {
+    static const wchar_t *const kDone = L"SingingVoiceStudio.centred";
+    LRESULT answer = CallNextHookEx(nullptr, code, window, more);
+    if (code == HCBT_ACTIVATE && !GetPropW(HWND(window), kDone)) {
+        SetPropW(HWND(window), kDone, HANDLE(1));
+        if (centred_here(HWND(window))) put_in_middle(HWND(window));
+    } else if (code == HCBT_DESTROYWND) {
+        RemovePropW(HWND(window), kDone);
+    }
+    return answer;
+}
+
+// A file picker that has just come up, until it has the size it had last time:
+// it takes that only once it is there, the first time one is opened.
+static struct {
+    HWND window;
+    SIZE size;
+    ULONGLONG since;
+    HWINEVENTHOOK hook;
+} settling;
+const ULONGLONG kSettles = 2000;   // milliseconds, and then it is whoever uses it who sizes it
+
+static SIZE size_of(HWND window) {
+    RECT at = {};
+    GetWindowRect(window, &at);
+    return {at.right - at.left, at.bottom - at.top};
+}
+
+static void CALLBACK settled(HWINEVENTHOOK hook, DWORD, HWND window, LONG object, LONG, DWORD, DWORD) {
+    if (GetTickCount64() - settling.since > kSettles) {
+        UnhookWinEvent(hook);
+        settling.hook = nullptr;
+        return;
+    }
+    if (window != settling.window || object != OBJID_WINDOW) return;
+    SIZE now = size_of(window);
+    if (now.cx == settling.size.cx && now.cy == settling.size.cy) return;
+    settling.size = now;
+    GUITHREADINFO input = {sizeof input};
+    bool by_hand = GetGUIThreadInfo(GetWindowThreadProcessId(window, nullptr), &input) && (input.flags & GUI_INMOVESIZE);
+    if (!by_hand) put_in_middle(window);
+}
+
+// And once it is there: a picker goes to where it was last time, and the
+// window that shows how far an export has got is another thread's.
+static void CALLBACK come_up(HWINEVENTHOOK, DWORD, HWND window, LONG object, LONG child, DWORD, DWORD) {
+    if (!window || object != OBJID_WINDOW || child != CHILDID_SELF || !IsWindowVisible(window) || !centred_here(window))
+        return;
+    put_in_middle(window);
+    // the program's own are the size they mean to be, and may be moved at once
+    if (wxFindWinFromHandle(window)) return;
+    settling.window = window;
+    settling.size = size_of(window);
+    settling.since = GetTickCount64();
+    if (!settling.hook)
+        settling.hook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, settled,
+                                        GetCurrentProcessId(), 0, WINEVENT_OUTOFCONTEXT);
+}
+
+void centre_windows() {
+    SetWindowsHookExW(WH_CBT, coming_up, nullptr, GetCurrentThreadId());
+    SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, come_up, GetCurrentProcessId(), 0,
+                    WINEVENT_OUTOFCONTEXT);
+}
+#else
+void centre_windows() {}
+#endif
 void open_as_put(wxTopLevelWindow *window, bool maximized) {
     if (maximized) window->Maximize();
 }
 #endif
 
+void ReportList::AddColumn(const wxString &heading, int width, int share) {
+    int least = sized(this, width).x;
+    InsertColumn(long(columns_.size()), heading, wxLIST_FORMAT_LEFT, least);
+    columns_.push_back({least, share, 0});
+}
+
+// Once the list has the size it is given: on Windows a width is not taken while
+// it is being resized, and would look like one somebody dragged to.
+void ReportList::on_resized(wxSizeEvent &evt) {
+    evt.Skip();
+    if (resized_) return;
+    resized_ = true;
+    CallAfter([this] {
+        resized_ = false;
+        spread();
+    });
+}
+
+// The room a scroll bar takes is left for one whether it is there or not: a
+// list says nothing of putting it up, and would put up another below for the
+// columns it then covers.
+void ReportList::spread() {
+#ifndef __WXOSX__
+    if (columns_.empty() || dragged_) return;
+    int over = GetSize().x - GetWindowBorderSize().x - wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, this), shares = 0;
+    for (size_t i = 0; i < columns_.size(); ++i) {
+        over -= columns_[i].least;
+        shares += columns_[i].share;
+        if (columns_[i].given && width_of(int(i)) != columns_[i].given) dragged_ = true;
+    }
+    if (dragged_ || !shares) return;
+    over = std::max(0, over);
+    for (size_t i = 0; i < columns_.size(); ++i) {
+        Column &c = columns_[i];
+        int part = c.share ? std::min(over * c.share / shares, c.least) : 0;
+        over -= part;
+        shares -= c.share;
+        if (c.given == c.least + part) continue;
+        c.given = c.least + part;
+        set_width(int(i), c.given);
+    }
+#endif
+}
+
 #if SVS_NATIVE_LISTCTRL
 
 ReportList::ReportList(wxWindow *parent, long style, const wxSize &size)
-    : wxListCtrl(parent, wxID_ANY, wxDefaultPosition, size, style) {}
+    : wxListCtrl(parent, wxID_ANY, wxDefaultPosition, size, style) {
+    Bind(wxEVT_SIZE, &ReportList::on_resized, this);
+}
+
+int ReportList::width_of(int column) const { return GetColumnWidth(column); }
+void ReportList::set_width(int column, int width) { SetColumnWidth(column, width); }
 
 std::vector<int> ReportList::SelectedRows() const {
     std::vector<int> rows;
@@ -178,7 +371,24 @@ void ReportList::OnChecked(std::function<void(int)> fn) { checked_ = std::move(f
 
 ReportList::ReportList(wxWindow *parent, long style, const wxSize &size)
     : wxDataViewListCtrl(parent, wxID_ANY, wxDefaultPosition, size,
-                         wxDV_ROW_LINES | ((style & wxLC_SINGLE_SEL) ? wxDV_SINGLE : wxDV_MULTIPLE)) {}
+                         wxDV_ROW_LINES | ((style & wxLC_SINGLE_SEL) ? wxDV_SINGLE : wxDV_MULTIPLE)) {
+    Bind(wxEVT_SIZE, &ReportList::on_resized, this);
+}
+
+// The width GTK was given, which a drag changes, and not the one it has drawn,
+// which comes later. The boxes to tick are a column of their own before these.
+int ReportList::width_of(int column) const {
+    wxDataViewColumn *c = GetColumn(unsigned(column + (checks_ ? 1 : 0)));
+#ifdef __WXGTK__
+    return gtk_tree_view_column_get_fixed_width(GTK_TREE_VIEW_COLUMN(c->GetGtkHandle()));
+#else
+    return c->GetWidth();
+#endif
+}
+
+void ReportList::set_width(int column, int width) {
+    GetColumn(unsigned(column + (checks_ ? 1 : 0)))->SetWidth(width);
+}
 
 long ReportList::InsertColumn(long col, const wxString &heading, int, int width) {
     AppendTextColumn(heading, wxDATAVIEW_CELL_INERT, width > 0 ? width : -1);
@@ -384,20 +594,227 @@ static void name_spin_buddy(wxWindow *ctrl, wxStaticText *text) {
 #endif
 }
 
+namespace {
+
+// The room between things, at the display's usual scaling.
+const int kRow = 4;      // one field and the next
+const int kPart = 8;     // a control and the one beside it, or a row of buttons and what is round it
+const int kGroup = 8;    // more of it between one group and the next
+const int kEdge = 12;    // all round a window's contents
+const int kSetIn = 20;   // a tick box and the fields it turns on
+
+//: The most room a caption beside its field takes before it goes on to
+//: another line (sized).
+const int kCaptionWidth = 320;
+
+//: A caption as labelled puts it beside a field, told by line_up from other text.
+class Caption : public wxStaticText {
+public:
+    using wxStaticText::wxStaticText;
+};
+
+//: What a row starts with that goes below a field and not below its caption.
+struct UnderField : wxObject {};
+
+}  // namespace
+
 wxWindow *labelled(wxWindow *parent, wxSizer *sizer, const wxString &label, wxWindow *ctrl,
                    int proportion, const wxString &hint) {
     wxStaticText *text =
-        new wxStaticText(parent, wxID_ANY, hint.empty() ? label : label + " (" + hint + ")");
+        new Caption(parent, wxID_ANY, hint.empty() ? label : label + " (" + hint + ")");
     ctrl->MoveAfterInTabOrder(text);
     ctrl->SetName(label);
     set_accessible(ctrl, label, hint);
     name_spin_buddy(ctrl, text);
     if (wxDynamicCast(ctrl, wxSpinCtrl)) select_on_focus(ctrl);
+    int row = parent->FromDIP(kRow);
+    if (ctrl->HasFlag(wxTE_MULTILINE) && wxDynamicCast(ctrl, wxTextCtrl)) {
+        wxBoxSizer *box = new wxBoxSizer(wxVERTICAL);
+        box->Add(text, 0, wxBOTTOM, row);
+        box->Add(ctrl, 1, wxEXPAND);
+        sizer->Add(box, proportion, wxEXPAND | wxTOP | wxBOTTOM, row / 2);
+        return ctrl;
+    }
     wxBoxSizer *box = new wxBoxSizer(wxHORIZONTAL);
-    box->Add(text, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+    box->Add(text, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, parent->FromDIP(kPart));
     box->Add(ctrl, proportion, wxALIGN_CENTER_VERTICAL);
-    sizer->Add(box, 0, wxEXPAND | wxALL, 4);
+    sizer->Add(box, 0, wxEXPAND | wxTOP | wxBOTTOM, row / 2);
     return ctrl;
+}
+
+void put(wxSizer *sizer, wxWindow *control) {
+    sizer->Add(control, 0, wxTOP | wxBOTTOM, control->FromDIP(kRow) / 2);
+}
+
+void put(wxSizer *sizer, std::initializer_list<wxWindow *> controls, bool under_field) {
+    wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
+    if (under_field) row->Add(0, 0, 0, 0, 0, new UnderField);
+    int gap = 0;
+    for (wxWindow *c : controls) {
+        row->Add(c, 0, wxLEFT, gap);
+        gap = c->FromDIP(kPart);
+    }
+    sizer->Add(row, 0, wxTOP | wxBOTTOM, gap / 2);
+}
+
+void put_beside(wxWindow *field, wxWindow *control) {
+    field->GetContainingSizer()->Add(control, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, field->FromDIP(kPart));
+}
+
+void new_group(wxWindow *window, wxSizer *sizer) { sizer->AddSpacer(window->FromDIP(kGroup)); }
+
+wxSizer *under_tick(wxWindow *window, wxSizer *sizer) {
+    wxBoxSizer *fields = new wxBoxSizer(wxVERTICAL);
+    sizer->Add(fields, 0, wxEXPAND | wxLEFT, window->FromDIP(kSetIn));
+    return fields;
+}
+
+namespace {
+
+//: How a text goes on to other lines, broken between words as Windows and GTK
+//: break it: its words are measured once, whatever widths are tried.
+struct Words {
+    std::vector<int> wide;
+    int space, tall;
+    Words(const wxWindow *window, const wxString &text) {
+        wxSize one = window->GetTextExtent(" ");
+        space = one.x;
+        tall = one.y;
+        for (const wxString &word : wxSplit(text, ' ', 0)) wide.push_back(window->GetTextExtent(word).x);
+    }
+    //: how many lines no wider than `most` it takes, and how wide the widest is
+    std::pair<int, int> lines(int most) const {
+        int count = 1, widest = 0, line = -1;
+        for (int word : wide) {
+            if (line >= 0 && line + space + word > most) {
+                ++count;
+                line = -1;
+            }
+            line = line < 0 ? word : line + space + word;
+            widest = std::max(widest, line);
+        }
+        return {count, widest};
+    }
+};
+
+//: A little more than the words come to: Windows drops the last of a line that
+//: only just fits, and GTK measures a line as other than the sum of its words.
+const int kSpare = 4;
+
+//: The captions and the blanks that rows start with, and how far in each is.
+struct Starts {
+    std::vector<std::pair<Caption *, int>> captions;
+    std::vector<std::pair<wxSizerItem *, int>> blanks;
+    void find(wxSizer *sizer, int in) {
+        wxBoxSizer *box = dynamic_cast<wxBoxSizer *>(sizer);
+        bool row = box && box->GetOrientation() == wxHORIZONTAL;
+        for (wxSizerItem *item : sizer->GetChildren()) {
+            int at = in + (item->GetFlag() & wxLEFT ? item->GetBorder() : 0);
+            if (item->GetSizer()) find(item->GetSizer(), at);
+            else if (row && dynamic_cast<UnderField *>(item->GetUserData())) blanks.push_back({item, at});
+            else if (row && dynamic_cast<Caption *>(item->GetWindow()))
+                captions.push_back({static_cast<Caption *>(item->GetWindow()), at});
+            if (row) return;
+        }
+    }
+};
+
+}  // namespace
+
+// No more than kCaptionWidth, and no more than the captions need without one
+// going on to another line because of it.
+wxSizer *line_up(wxWindow *window, wxSizer *sizer) {
+    Starts starts;
+    starts.find(sizer, 0);
+    std::vector<Words> words;
+    for (const auto &c : starts.captions) words.push_back(Words(window, c.first->GetLabelText()));
+    int most = sized(window, kCaptionWidth).x, width = 0;
+    for (int tried = most; tried > 0; tried -= 4) {
+        int needed = 0;
+        bool more = false;
+        for (size_t i = 0; i < words.size(); ++i) {
+            int in = starts.captions[i].second;
+            auto lines = words[i].lines(tried - in);
+            needed = std::max(needed, in + lines.second);
+            more = more || lines.first > words[i].lines(most - in).first;
+        }
+        if (width && (more || needed > width)) break;
+        width = needed;
+    }
+    for (size_t i = 0; i < words.size(); ++i) {
+        Caption *caption = starts.captions[i].first;
+        int room = width - starts.captions[i].second;
+#ifdef __WXGTK__
+        gtk_label_set_line_wrap(GTK_LABEL(caption->GetHandle()), TRUE);
+#endif
+        int tall = words[i].lines(room).first * words[i].tall + 1;
+        caption->SetMinSize(wxSize(room + kSpare, std::max(caption->GetBestSize().y, tall)));
+    }
+    width += kSpare;
+    for (const auto &b : starts.blanks) b.first->AssignSpacer(width + window->FromDIP(kPart) - b.second, 0);
+    return sizer;
+}
+
+// The words stay as they are, for a screen reader to find them so: only the
+// box is told that it may put them on several lines.
+void wrap_tick(wxCheckBox *box, int width) {
+    wxSize best = box->GetBestSize();
+    int most = sized(box, width).x;
+    if (best.x <= most) return;
+    wxString text = box->GetLabelText();
+    int tick = best.x - box->GetTextExtent(text).x;
+    Words words(box, text);
+    auto lines = words.lines(most - tick);
+#if defined(__WXMSW__)
+    HWND hwnd = (HWND)box->GetHWND();
+    SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) | BS_MULTILINE | BS_TOP);
+#elif defined(__WXGTK__)
+    GtkWidget *label = gtk_bin_get_child(GTK_BIN(box->GetHandle()));
+    if (!GTK_IS_LABEL(label)) return;
+    gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(label), 0);
+#else
+    return;
+#endif
+    box->SetMinSize(wxSize(tick + lines.second + kSpare, std::max(best.y, lines.first * words.tall + 2)));
+}
+
+wxSizer *laid_out(wxWindow *window, wxSizer *sizer) {
+    wxBoxSizer *round = new wxBoxSizer(wxVERTICAL);
+    round->Add(line_up(window, sizer), 1, wxEXPAND | wxALL, window->FromDIP(kEdge));
+    return round;
+}
+
+void fit_window(wxDialog *dialog, wxSizer *sizer, bool ok_cancel) {
+    if (ok_cancel)
+        sizer->Add(dialog->CreateStdDialogButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxTOP, dialog->FromDIP(kGroup));
+    dialog->SetSizerAndFit(laid_out(dialog, sizer));
+#ifndef __WXGTK__
+    // before it is seen; GTK is asked to as it comes up (centre_windows)
+    dialog->CentreOnScreen();
+#endif
+}
+
+void refit(wxDialog *dialog) {
+    wxRect at = dialog->GetRect(), middle = at.CentreIn(wxDisplay(dialog).GetClientArea());
+    bool there = std::abs(at.x - middle.x) <= 2 && std::abs(at.y - middle.y) <= 2;
+#ifdef __WXGTK__
+    there = there && dialog->IsShown();
+#endif
+    // smaller than it was as well, which Fit would not make it; and laid out
+    // afresh even if it comes to the same size, which Windows says nothing of
+    dialog->GetSizer()->SetSizeHints(dialog);
+    dialog->Layout();
+    if (there) dialog->CentreOnScreen();
+}
+
+// wx asks GTK for the first thing inside the box that takes the keyboard, and
+// before the window is shown there is none. The box itself knows its button.
+void start_on(wxChoice *choice) {
+    choice->SetFocus();
+#ifdef __WXGTK__
+    gtk_widget_grab_focus(choice->GetHandle());
+#endif
 }
 
 // Tabbing into a text box selects its text already. A spin control's edit
@@ -412,6 +829,18 @@ void select_on_focus(wxWindow *field) {
             else if (wxTextCtrl *t = wxDynamicCast(field, wxTextCtrl)) t->SelectAll();
         });
     });
+}
+
+// GTK's buttons take more room than Windows' arrows, and one was cut off. It
+// also has a box as wide as its own range needs, if it is let.
+void fit_number(wxSpinCtrl *box, int width) {
+    int wide = sized(box, width).x;
+#ifdef __WXGTK__
+    const char *longest = "-1200";
+    gtk_entry_set_width_chars(GTK_ENTRY(box->GetHandle()), int(strlen(longest)));
+    wide = std::max(wide, box->GetSizeFromText(longest).x);
+#endif
+    box->SetMinSize(wxSize(wide, -1));
 }
 
 // GTK puts a number typed in a spin control into its range as it is left, and
@@ -446,8 +875,9 @@ ReportList *caption(wxWindow *parent, wxSizer *sizer, const wxString &label, Rep
     ctrl->SetName(label);
     ctrl->caption_named = set_accessible(ctrl, label, "");
     ctrl->caption_text = text;
-    sizer->Add(text, 0, wxLEFT | wxTOP, 8);
-    sizer->Add(ctrl, proportion, wxEXPAND | wxALL, 8);
+    int row = parent->FromDIP(kRow);
+    sizer->Add(text, 0, wxTOP, row / 2);
+    sizer->Add(ctrl, proportion, wxEXPAND | wxTOP | wxBOTTOM, row);
     return ctrl;
 }
 

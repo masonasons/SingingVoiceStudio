@@ -250,7 +250,7 @@ private:
 class ControllerDialog : public wxDialog {
 public:
     //: `voice_before`: the voice the track sings with up to the controller
-    ControllerDialog(wxWindow *parent, Studio *studio, const Note &controller, int voice_before);
+    ControllerDialog(wxWindow *parent, Studio *studio, const Note &controller, int voice_before, bool adding);
     //: the controller as the fields have it: the one change chosen, or
     //: nothing if its field was left blank
     Note result() const;
@@ -286,7 +286,7 @@ public:
     void apply(Settings &settings) const;
 
 private:
-    wxPanel *add_tab(const wxString &title, wxBoxSizer *sizer);
+    wxPanel *add_tab(const wxString &title);
     void add_general(const Settings &settings);
     void add_playback(const Settings &settings);
     void add_voices(const Settings &settings);

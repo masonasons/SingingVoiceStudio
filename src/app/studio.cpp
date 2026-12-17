@@ -173,7 +173,7 @@ std::optional<double> stepped_length(double beats, bool up) {
 // -- the window --------------------------------------------------------------------
 
 Studio::Studio(const std::string &path)
-    : wxFrame(nullptr, wxID_ANY, kAppName, wxDefaultPosition, wxSize(720, 560)),
+    : wxFrame(nullptr, wxID_ANY, kAppName, wxDefaultPosition, wxDefaultSize),
       preview_timer_(this, ID_PREVIEW_TIMER),
       recovery_timer_(this, ID_RECOVERY_TIMER),
       follow_timer_(this, ID_FOLLOW_TIMER),
@@ -280,11 +280,12 @@ Studio::~Studio() {
 //: always in the middle of the screen, wherever it had been moved to. Its size
 //: and place are set before it is maximized, so that is what it goes back to.
 void Studio::place_window() {
-    if (settings_.window_width > 0 && settings_.window_height > 0) {
-        wxSize size = FromDIP(wxSize(settings_.window_width, settings_.window_height));
-        size.DecTo(wxGetClientDisplayRect().GetSize());   // a smaller screen than last time
-        SetSize(size);
-    }
+    // until it is given a size of its own, one with every column in sight
+    wxSize size = settings_.window_width > 0 && settings_.window_height > 0
+                      ? FromDIP(wxSize(settings_.window_width, settings_.window_height))
+                      : sized(this, 840, 620);
+    size.DecTo(wxGetClientDisplayRect().GetSize());   // a smaller screen than last time
+    SetSize(size);
     Centre();
     opened_at_ = GetSize();
     open_as_put(this, settings_.window_maximized);
@@ -371,11 +372,13 @@ void Studio::build() {
     // The tracks come before the notes, so that Tab runs down the window in
     // the order the song is put together: which part, then what it sings.
     // Not single-select: several tracks are removed at once.
-    tracks_list_ = new ReportList(p, wxLC_REPORT, wxSize(-1, 110));
-    const std::pair<const char *, int> track_columns[] = {
-        {"Track", 150}, {"Voice", 160}, {"Volume", 70}, {"Pan", 90}, {"State", 90}};
-    int c = 0;
-    for (const auto &col : track_columns) tracks_list_->InsertColumn(c++, col.first, wxLIST_FORMAT_LEFT, col.second);
+    tracks_list_ = new ReportList(p, wxLC_REPORT, sized(p, -1, 110));
+    // the voice has the most to say: "DECtalk Betty, with voice changes"
+    tracks_list_->AddColumn("Track", 150, 2);
+    tracks_list_->AddColumn("Voice", 195, 4);
+    tracks_list_->AddColumn("Volume", 64);
+    tracks_list_->AddColumn("Pan", 70);
+    tracks_list_->AddColumn("State", 95, 1);
     tracks_list_->OnActivated([this] {
         wxCommandEvent e;
         on_track_edit(e);
@@ -387,16 +390,23 @@ void Studio::build() {
         std::unique_ptr<wxMenu> menu(track_menu());
         tracks_list_->PopupMenu(menu.get(), at);
     });
-    caption(p, outer, "Tracks", tracks_list_, 0);
+    // a taller window shows more of both, and three times as much of the notes
+    caption(p, outer, "Tracks", tracks_list_, 1);
+    new_group(p, outer);
 
     // not single-select: a phrase is copied, transposed or deleted as a
     // whole, and Shift with the arrow keys is how that is reached
     list_ = new ReportList(p, wxLC_REPORT);
-    const std::pair<const char *, int> columns[] = {{"Phonemes", 165}, {"Pitch", 55}, {"Beats", 150},
-                                                    {"Word", 95},      {"Bend", 90},  {"Mod", 80},
-                                                    {"Bar", 55},       {"Controls", 160}};
-    c = 0;
-    for (const auto &col : columns) list_->InsertColumn(c++, col.first, wxLIST_FORMAT_LEFT, col.second);
+    // as wide as what they hold, all of them in sight in the window as it
+    // first opens: "(voice change to DECtalk Betty)", "1.5, dotted quarter note"
+    list_->AddColumn("Phonemes", 180, 3);
+    list_->AddColumn("Pitch", 50);
+    list_->AddColumn("Beats", 150);
+    list_->AddColumn("Word", 85, 1);
+    list_->AddColumn("Bend", 65, 1);
+    list_->AddColumn("Mod", 50);
+    list_->AddColumn("Bar", 50);
+    list_->AddColumn("Controls", 110, 3);
     list_->OnActivated([this] {
         wxCommandEvent e;
         on_edit(e);
@@ -407,13 +417,14 @@ void Studio::build() {
         std::unique_ptr<wxMenu> menu(note_menu());
         list_->PopupMenu(menu.get(), at);
     });
-    caption(p, outer, "Notes", list_);
+    caption(p, outer, "Notes", list_, 3);
+    new_group(p, outer);
 
-    messages_ = new wxTextCtrl(p, wxID_ANY, "", wxDefaultPosition, wxSize(-1, 80),
+    messages_ = new wxTextCtrl(p, wxID_ANY, "", wxDefaultPosition, sized(p, -1, 80),
                                wxTE_MULTILINE | wxTE_READONLY | wxTE_DONTWRAP);
-    labelled(p, outer, "Messages", messages_, 1);
+    labelled(p, outer, "Messages", messages_, 0);
 
-    p->SetSizer(outer);
+    p->SetSizer(laid_out(p, outer));
     status_ = CreateStatusBar();
     sync_tracks(0);
     say("starting the engine");
@@ -1103,13 +1114,14 @@ void Studio::on_keys(wxCommandEvent &) {
     wxDialog dlg(this, wxID_ANY, "Keys", wxDefaultPosition, wxDefaultSize,
                  wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
-    wxTextCtrl *list = new wxTextCtrl(&dlg, wxID_ANY, text, wxDefaultPosition, wxSize(560, 360),
+    wxTextCtrl *list = new wxTextCtrl(&dlg, wxID_ANY, text, wxDefaultPosition, sized(&dlg, 560, 360),
                                       wxTE_MULTILINE | wxTE_READONLY | wxTE_DONTWRAP);
     labelled(&dlg, outer, "Keys", list, 1);
     wxButton *close = new wxButton(&dlg, wxID_CANCEL, "Close");
-    outer->Add(close, 0, wxALIGN_RIGHT | wxALL, 8);
+    new_group(&dlg, outer);
+    outer->Add(close, 0, wxALIGN_RIGHT);
     dlg.SetEscapeId(wxID_CANCEL);
-    dlg.SetSizerAndFit(outer);
+    fit_window(&dlg, outer, false);
     list->SetFocus();
     list->SetInsertionPoint(0);
     dlg.ShowModal();
@@ -1137,7 +1149,7 @@ void Studio::ready(const std::vector<std::string> &lines) {
     for (const std::string &report : unseen_crash_reports())
         say(W("the program crashed last time, and wrote down where: " + report +
               ". Sending that file along with what you were doing will help find it."));
-    say(W("this is build " + build_stamp()));
+    say(W(std::string(kAppName) + ", " + build_stamp()));
     VwAssets &a = VwAssets::get();
     if (a.ok() && !a.has_bank())
         // Without GMBank the voices built on its wavetables cannot be chosen,
@@ -2363,7 +2375,7 @@ void Studio::on_note_to_rest(wxCommandEvent &) {
 void Studio::on_add_controller(wxCommandEvent &) {
     if (!takes_notes()) return;
     undoable("add controller", [&] {
-        ControllerDialog dlg(this, this, Note::tempo_change(0), voice_at(insertion_point()));
+        ControllerDialog dlg(this, this, Note::tempo_change(0), voice_at(insertion_point()), true);
         if (dlg.ShowModal() != wxID_OK) return;
         Note c = dlg.result();
         if (c.tempo <= 0 && !c.sig && !c.voice_id && !c.pan && c.controls.empty()) {
@@ -2422,7 +2434,7 @@ void Studio::on_edit(wxCommandEvent &) {
             return;
         }
         if (notes()[size_t(i)].controller) {
-            ControllerDialog dlg(this, this, notes()[size_t(i)], voice_at(i));
+            ControllerDialog dlg(this, this, notes()[size_t(i)], voice_at(i), false);
             if (dlg.ShowModal() != wxID_OK) return;
             notes()[size_t(i)] = dlg.result();
             touch();

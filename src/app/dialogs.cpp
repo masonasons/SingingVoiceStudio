@@ -40,10 +40,12 @@ bool read_number(const wxString &raw, double *out) {
     return t.ToCDouble(out);
 }
 
-wxSizer *buttons(wxDialog *d) { return d->CreateStdDialogButtonSizer(wxOK | wxCANCEL); }
-
 //: the most new notes Add word lays one word over
 const int kMostWordNotes = 16;
+
+//: how wide the boxes for a number are, and those for an engine, a voice or a
+//: device (sized)
+const int kNumberWidth = 90, kChoiceWidth = 240;
 
 //: the shortest note the dialogs make, in beats
 const double kShortestBeats = 0.05;
@@ -74,9 +76,10 @@ struct Typed : wxClientData {
 };
 
 //: A spin control from `lo` to `hi`, keeping what is typed in it (Typed).
-wxSpinCtrl *spin(wxWindow *parent, int lo, int hi, int value, int width) {
-    wxSpinCtrl *s = new wxSpinCtrl(parent, wxID_ANY, "", wxDefaultPosition, wxSize(width, -1), wxSP_ARROW_KEYS, lo,
-                                   hi, value);
+wxSpinCtrl *spin(wxWindow *parent, int lo, int hi, int value) {
+    wxSpinCtrl *s = new wxSpinCtrl(parent, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, lo, hi,
+                                   value);
+    fit_number(s, kNumberWidth);
     Typed *typed = new Typed;
     s->SetClientObject(typed);   // the control owns it
     // before it is put into range, by wx's own handler or by GTK
@@ -176,15 +179,14 @@ PhonemePicker::PhonemePicker(wxWindow *parent, Studio *studio, int pitch)
         choices.Add(r.example.empty() ? W(r.symbol) : W(r.symbol + "   as in " + r.example));
     }
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
-    choice_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxSize(300, -1), choices);
+    choice_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, sized(this, 300), choices);
     choice_->SetSelection(0);
     labelled(this, outer, "Phoneme", choice_, 1);
     preview_ = new wxButton(this, wxID_ANY, "&Preview");
     preview_->Bind(wxEVT_BUTTON, &PhonemePicker::on_preview, this);
-    outer->Add(preview_, 0, wxALL, 6);
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
-    SetSizerAndFit(outer);
-    choice_->SetFocus();
+    put(outer, preview_);
+    fit_window(this, outer);
+    start_on(choice_);
 }
 
 std::string PhonemePicker::chosen() const {
@@ -220,14 +222,13 @@ public:
     TextWordDialog(wxWindow *parent, const TextWord &w, int notes, int most)
         : wxDialog(parent, wxID_ANY, W(w.word)) {
         wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
-        phon_ = new wxTextCtrl(this, wxID_ANY, W(spaced(w.phonemes)), wxDefaultPosition, wxSize(260, -1));
+        phon_ = new wxTextCtrl(this, wxID_ANY, W(spaced(w.phonemes)), wxDefaultPosition, sized(this, 260));
         labelled(this, outer, "Phonemes", phon_, 1, "separated by spaces, a full stop between syllables");
         select_on_focus(phon_);
-        count_ = spin(this, 1, std::max(1, most), notes, 80);
+        count_ = spin(this, 1, std::max(1, most), notes);
         labelled(this, outer, "Notes to use", count_);
-        outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
-        Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) { if (check_spins(this)) e.Skip(); }, wxID_OK);
-        SetSizerAndFit(outer);
+            Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) { if (check_spins(this)) e.Skip(); }, wxID_OK);
+        fit_window(this, outer);
         phon_->SetFocus();
     }
     std::vector<std::string> phonemes() const {
@@ -267,7 +268,7 @@ void AddWordDialog::build(double beats) {
     if (text_) {
         // several lines, pasted at once; Enter looks it up, Shift+Enter
         // starts a new line
-        word_ = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition, wxSize(380, 90),
+        word_ = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition, sized(this, 380, 90),
                                wxTE_MULTILINE | wxTE_PROCESS_ENTER);
         word_->Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent &e) {
             int code = e.GetKeyCode();
@@ -280,25 +281,24 @@ void AddWordDialog::build(double beats) {
         labelled(this, outer, "Text", word_, 1,
                  "words divided by spaces, a hyphen where a word's notes divide, Shift+Enter for a new line");
     } else {
-        word_ = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition, wxSize(220, -1), wxTE_PROCESS_ENTER);
+        word_ = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition, sized(this, 220), wxTE_PROCESS_ENTER);
         labelled(this, outer, "Word", word_, 1, "a hyphen marks where the notes divide, as in dai-sy");
     }
     word_->Bind(wxEVT_TEXT_ENTER, &AddWordDialog::on_look, this);
 
-    wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
     wxButton *look = new wxButton(this, wxID_ANY, "&Look up");
     look->Bind(wxEVT_BUTTON, &AddWordDialog::on_look, this);
-    row->Add(look, 0, wxALL, 3);
     // Add text's Preview is after the list instead
     if (!text_) {
         hear_ = new wxButton(this, wxID_ANY, "&Preview");
         hear_->Bind(wxEVT_BUTTON, &AddWordDialog::on_preview, this);
         hear_->Disable();
-        row->Add(hear_, 0, wxALL, 3);
+        put(outer, {look, hear_}, true);
+    } else {
+        put(outer, look);
     }
-    outer->Add(row, 0);
 
-    count_ = spin(this, 1, 1, 1, 80);
+    count_ = spin(this, 1, 1, 1);
     count_->Bind(wxEVT_SPINCTRL, &AddWordDialog::on_count, this);
     // no hint here: a spin control's edit box takes its name from the
     // caption as written, so the name has to stand on its own
@@ -308,29 +308,30 @@ void AddWordDialog::build(double beats) {
     outer->Hide(count_->GetContainingSizer());
     // the existing notes keep their own lengths
     if (existing_.empty()) {
-        beats_ = new wxTextCtrl(this, wxID_ANY, W(fmt_g(beats)), wxDefaultPosition, wxSize(80, -1),
+        beats_ = new wxTextCtrl(this, wxID_ANY, W(fmt_g(beats)), wxDefaultPosition, sized(this, kNumberWidth),
                                 wxTE_PROCESS_ENTER);
         beats_->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent &e) { on_beats(e); });
         beats_->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent &e) { on_beats(e); });
         labelled(this, outer, "Beats", beats_, 0, "for each note");
     }
 
-    list_ = new ReportList(this, wxLC_REPORT | wxLC_SINGLE_SEL, wxSize(380, 140));
+    list_ = new ReportList(this, wxLC_REPORT | wxLC_SINGLE_SEL, sized(this, 380, 140));
     if (text_) {
         // the words, each opened with Enter (edit_word)
-        list_->InsertColumn(0, "Word", wxLIST_FORMAT_LEFT, 110);
-        list_->InsertColumn(1, "Phonemes", wxLIST_FORMAT_LEFT, 190);
-        list_->InsertColumn(2, "Notes", wxLIST_FORMAT_LEFT, 70);
+        list_->AddColumn("Word", 110);
+        list_->AddColumn("Phonemes", 190, 1);
+        list_->AddColumn("Notes", 70);
     } else {
-        list_->InsertColumn(0, "Phonemes", wxLIST_FORMAT_LEFT, 165);
-        list_->InsertColumn(1, "Pitch", wxLIST_FORMAT_LEFT, 55);
-        list_->InsertColumn(2, "Beats", wxLIST_FORMAT_LEFT, 150);
+        list_->AddColumn("Phonemes", 165, 1);
+        list_->AddColumn("Pitch", 55);
+        list_->AddColumn("Beats", 150);
     }
     list_->OnActivated([this] {
         wxCommandEvent e;
         on_edit(e);
     });
     list_->OnKey([this](wxKeyEvent &e) { on_key(e); });
+    new_group(this, outer);
     caption(this, outer, text_ ? "Words of this text" : "Notes for this word", list_);
 
     // the track with the text on it, from the word selected; Stop while it plays
@@ -338,21 +339,20 @@ void AddWordDialog::build(double beats) {
         play_ = new wxButton(this, wxID_ANY, "&Preview");
         play_->Bind(wxEVT_BUTTON, &AddWordDialog::on_play, this);
         play_->Disable();
-        outer->Add(play_, 0, wxALL, 6);
+        put(outer, play_);
         play_timer_.SetOwner(this);
         Bind(wxEVT_TIMER, [this](wxTimerEvent &) {
             if (playing_ && !studio_->playing()) show_stopped();
         }, play_timer_.GetId());
     }
 
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
     Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
         if (check_spins(this) && (!beats_ || check_range(this, beats_, "Beats", kShortestBeats, HUGE_VAL, false)))
             e.Skip();
     }, wxID_OK);
+    fit_window(this, outer);
     ok_ = wxDynamicCast(FindWindow(wxID_OK), wxButton);
     if (ok_) ok_->Disable();
-    SetSizerAndFit(outer);
     word_->SetFocus();
 }
 
@@ -556,8 +556,8 @@ void AddWordDialog::remove_word(int i) {
 void AddWordDialog::show_count() {
     wxSizer *row = count_->GetContainingSizer();
     if (!row || count_->IsShown()) return;
-    GetSizer()->Show(row, true);
-    GetSizer()->Fit(this);
+    GetSizer()->Show(row, true, true);
+    refit(this);
 }
 
 double AddWordDialog::value_beats() const {
@@ -851,14 +851,13 @@ PointDialog::PointDialog(wxWindow *parent, const CurveKind &kind, double at, dou
     : wxDialog(parent, wxID_ANY, kind.point_title), kind_(kind) {
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
     at_ = new wxTextCtrl(this, wxID_ANY, W(fmt_g(std::nearbyint(at * 100 * 1000) / 1000)), wxDefaultPosition,
-                         wxSize(90, -1));
+                         sized(this, kNumberWidth));
     labelled(this, outer, "Position", at_, 0, "per cent through the note, 0 is the start");
     value_ = new wxTextCtrl(this, wxID_ANY, W(fmt_g(std::nearbyint(value * 1000) / 1000)), wxDefaultPosition,
-                            wxSize(90, -1));
+                            sized(this, kNumberWidth));
     labelled(this, outer, kind.value_label, value_, 0, kind.value_hint);
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
     Bind(wxEVT_BUTTON, &PointDialog::on_ok, this, wxID_OK);
-    SetSizerAndFit(outer);
+    fit_window(this, outer);
     select_on_focus(at_);
     select_on_focus(value_);
     at_->SetFocus();
@@ -883,9 +882,9 @@ CurveDialog::CurveDialog(wxWindow *parent, Studio *studio, const Note &note, con
     : wxDialog(parent, wxID_ANY, kind.title), studio_(studio), note_(note), kind_(kind),
       points_(curve_in(note, kind)) {
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
-    list_ = new ReportList(this, wxLC_REPORT | wxLC_SINGLE_SEL, wxSize(340, 170));
-    list_->InsertColumn(0, "Position", wxLIST_FORMAT_LEFT, 150);
-    list_->InsertColumn(1, kind.value_label, wxLIST_FORMAT_LEFT, 150);
+    list_ = new ReportList(this, wxLC_REPORT | wxLC_SINGLE_SEL, sized(this, 340, 170));
+    list_->AddColumn("Position", 150);
+    list_->AddColumn(kind.value_label, 150, 1);
     list_->OnActivated([this] {
         wxCommandEvent e;
         on_edit(e);
@@ -893,7 +892,6 @@ CurveDialog::CurveDialog(wxWindow *parent, Studio *studio, const Note &note, con
     list_->OnKey([this](wxKeyEvent &e) { on_key(e); });
     caption(this, outer, kind.list_caption, list_);
 
-    wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
     struct B {
         const char *label;
         void (CurveDialog::*fn)(wxCommandEvent &);
@@ -901,15 +899,14 @@ CurveDialog::CurveDialog(wxWindow *parent, Studio *studio, const Note &note, con
               {"&Edit point...", &CurveDialog::on_edit},
               {"&Remove point", &CurveDialog::on_remove},
               {"&Preview note", &CurveDialog::on_preview}};
-    for (const B &b : bs) {
-        wxButton *btn = new wxButton(this, wxID_ANY, b.label);
-        btn->Bind(wxEVT_BUTTON, b.fn, this);
-        row->Add(btn, 0, wxALL, 3);
-        if (b.fn == &CurveDialog::on_preview) hear_ = btn;
+    wxButton *made[4];
+    for (int i = 0; i < 4; ++i) {
+        made[i] = new wxButton(this, wxID_ANY, bs[i].label);
+        made[i]->Bind(wxEVT_BUTTON, bs[i].fn, this);
     }
-    outer->Add(row, 0);
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
-    SetSizerAndFit(outer);
+    hear_ = made[3];
+    put(outer, {made[0], made[1], made[2], made[3]});
+    fit_window(this, outer);
     sync();
     list_->SetFocus();
 }
@@ -995,25 +992,21 @@ ControlsDialog::ControlsDialog(wxWindow *parent, Studio *studio, const Note &not
     for (size_t i = 0; i < kNoteControlCount; ++i)
         if (control_reaches(kNoteControls[i].key, voice) || note.controls.count(kNoteControls[i].key)) rows_.push_back(i);
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
-    list_ = new ReportList(this, wxLC_REPORT | wxLC_SINGLE_SEL, wxSize(380, 250));
-    list_->InsertColumn(0, "Control", wxLIST_FORMAT_LEFT, 130);
-    list_->InsertColumn(1, "On this note", wxLIST_FORMAT_LEFT, 230);
+    list_ = new ReportList(this, wxLC_REPORT | wxLC_SINGLE_SEL, sized(this, 380, 250));
+    list_->AddColumn("Control", 130);
+    list_->AddColumn("On this note", 230, 1);
     list_->OnActivated([this] {
         wxCommandEvent e;
         on_edit(e);
     });
     list_->OnKey([this](wxKeyEvent &e) { on_key(e); });
     caption(this, outer, "Controls, each holding until the next one, as in VocalWriter", list_);
-    wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
     wxButton *edit = new wxButton(this, wxID_ANY, "&Edit control...");
     edit->Bind(wxEVT_BUTTON, &ControlsDialog::on_edit, this);
-    row->Add(edit, 0, wxALL, 3);
     wxButton *clear = new wxButton(this, wxID_ANY, "C&lear control");
     clear->Bind(wxEVT_BUTTON, &ControlsDialog::on_clear, this);
-    row->Add(clear, 0, wxALL, 3);
-    outer->Add(row, 0);
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
-    SetSizerAndFit(outer);
+    put(outer, {edit, clear});
+    fit_window(this, outer);
     sync();
     list_->SetFocus();
 }
@@ -1124,69 +1117,69 @@ NoteDialog::NoteDialog(wxWindow *parent, Studio *studio, const Note *note, const
     int voice = studio_->current_voice();
     played_ = is_instrument(voice);
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
-    phon_ = new wxTextCtrl(this, wxID_ANY, W(note_.text()), wxDefaultPosition, wxSize(300, -1));
+    phon_ = new wxTextCtrl(this, wxID_ANY, W(note_.text()), wxDefaultPosition, sized(this, 300));
     labelled(this, outer, "Phonemes", phon_, 1,
              played_ ? "what a voice would sing; an instrument plays the note whatever they are"
                      : "separated by spaces");
 
-    wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
     wxButton *ins = new wxButton(this, wxID_ANY, "&Insert phoneme...");
     ins->Bind(wxEVT_BUTTON, &NoteDialog::on_insert, this);
-    row->Add(ins, 0, wxALL, 3);
     hear_ = new wxButton(this, wxID_ANY, "Preview &note");
     hear_->Bind(wxEVT_BUTTON, &NoteDialog::on_preview, this);
-    row->Add(hear_, 0, wxALL, 3);
-    outer->Add(row, 0);
+    put(outer, {ins, hear_}, true);
+    new_group(this, outer);
 
-    pitch_ = new wxTextCtrl(this, wxID_ANY, W(pitch_name(note_.pitch)), wxDefaultPosition, wxSize(played_ ? 160 : 90, -1));
+    pitch_ = new wxTextCtrl(this, wxID_ANY, W(pitch_name(note_.pitch)), wxDefaultPosition, sized(this, played_ ? 160 : kNumberWidth));
     labelled(this, outer, "Pitch", pitch_, 0,
              played_ ? "a name like C4, or a MIDI number; several, as C4 E4 G4, make a chord"
                      : "a name like C4, or a MIDI number");
-    beats_ = new wxTextCtrl(this, wxID_ANY, W(fmt_g(note_.beats)), wxDefaultPosition, wxSize(90, -1));
+    beats_ = new wxTextCtrl(this, wxID_ANY, W(fmt_g(note_.beats)), wxDefaultPosition, sized(this, kNumberWidth));
     labelled(this, outer, "Beats", beats_, 0,
              played_ ? "to the next note; 0 plays it with the next one, as a chord" : "");
     // VocalWriter keeps a velocity on each note, which only its voices and
     // instruments hear as more than loudness: greyed for another engine
     bool vocalwriter = uses_velocity(voice);
     velocity_ = new wxTextCtrl(this, wxID_ANY, note_.velocity ? W(std::to_string(note_.velocity)) : wxString(),
-                               wxDefaultPosition, wxSize(90, -1));
+                               wxDefaultPosition, sized(this, kNumberWidth));
     labelled(this, outer, "Velocity", velocity_, 0,
              "1 to 127, blank for the track's; VocalWriter's voices and the instruments only");
     enable_labelled(velocity_, vocalwriter);
     // how long an instrument holds it, if not its beats
     hold_ = new wxTextCtrl(this, wxID_ANY, note_.hold > 0 ? W(fmt_g(note_.hold)) : wxString(), wxDefaultPosition,
-                           wxSize(90, -1));
+                           sized(this, kNumberWidth));
     labelled(this, outer, "Sounds for", hold_, 0,
              "beats an instrument holds it, blank for its beats; the instruments only");
     enable_labelled(hold_, played_);
+    new_group(this, outer);
     auto ends = bend_ends(note_.bend);
-    bend_start_ = new wxTextCtrl(this, wxID_ANY, W(bend_text(ends.first)), wxDefaultPosition, wxSize(90, -1));
+    bend_start_ = new wxTextCtrl(this, wxID_ANY, W(bend_text(ends.first)), wxDefaultPosition, sized(this, kNumberWidth));
     labelled(this, outer, "Bend at start", bend_start_, 0, "semitones, -24 to 24, blank for none");
-    bend_end_ = new wxTextCtrl(this, wxID_ANY, W(bend_text(ends.second)), wxDefaultPosition, wxSize(90, -1));
+    bend_end_ = new wxTextCtrl(this, wxID_ANY, W(bend_text(ends.second)), wxDefaultPosition, sized(this, kNumberWidth));
     labelled(this, outer, "Bend at end", bend_end_, 0, "semitones, blank to hold the starting value");
     wxButton *points = new wxButton(this, wxID_ANY, "Bend p&oints...");
     points->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { on_points(kBendCurve); });
-    outer->Add(points, 0, wxALL, 6);
+    put_beside(bend_end_, points);
+    new_group(this, outer);
 
     // The mod wheel, the same way: its two ends here, every point behind the
     // button. It deepens the vibrato; blank is the wheel at rest.
     auto mends = bend_ends(note_.mod);
-    mod_start_ = new wxTextCtrl(this, wxID_ANY, W(bend_text(mends.first)), wxDefaultPosition, wxSize(90, -1));
+    mod_start_ = new wxTextCtrl(this, wxID_ANY, W(bend_text(mends.first)), wxDefaultPosition, sized(this, kNumberWidth));
     labelled(this, outer, "Mod at start", mod_start_, 0, "0 to 127, blank for none");
-    mod_end_ = new wxTextCtrl(this, wxID_ANY, W(bend_text(mends.second)), wxDefaultPosition, wxSize(90, -1));
+    mod_end_ = new wxTextCtrl(this, wxID_ANY, W(bend_text(mends.second)), wxDefaultPosition, sized(this, kNumberWidth));
     labelled(this, outer, "Mod at end", mod_end_, 0, "blank to hold the starting value");
     wxButton *mods = new wxButton(this, wxID_ANY, "&Mod points...");
     mods->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { on_points(kModCurve); });
-    outer->Add(mods, 0, wxALL, 6);
+    put_beside(mod_end_, mods);
+    new_group(this, outer);
 
     // and its controls, greyed the same way
     wxButton *controls = new wxButton(this, wxID_ANY, "VocalWriter &controls...");
     controls->Bind(wxEVT_BUTTON, &NoteDialog::on_controls, this);
     controls->Enable(vocalwriter);
-    outer->Add(controls, 0, wxALL, 6);
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
+    put(outer, controls);
     Bind(wxEVT_BUTTON, &NoteDialog::on_ok, this, wxID_OK);
-    SetSizerAndFit(outer);
+    fit_window(this, outer);
     phon_->SetFocus();
     // selected, so what is typed replaces the phonemes, as in a field tabbed to
     phon_->SelectAll();
@@ -1392,11 +1385,12 @@ bool check_end(wxDialog *d, wxTextCtrl *field) {
 namespace {
 
 //: A box to tick on a tab, `about` read after it.
-wxCheckBox *tick(wxWindow *page, const wxString &label, bool on, const wxString &about) {
+wxCheckBox *tick(wxWindow *page, wxSizer *sizer, const wxString &label, bool on, const wxString &about) {
     wxCheckBox *box = new wxCheckBox(page, wxID_ANY, label);
     box->SetValue(on);
     box->SetToolTip(about);
-    page->GetSizer()->Add(box, 0, wxALL, 6);
+    wrap_tick(box, 480);
+    sizer->Add(box, 0, wxTOP | wxBOTTOM, page->FromDIP(4));
     return box;
 }
 
@@ -1411,10 +1405,9 @@ PreferencesDialog::PreferencesDialog(wxWindow *parent, const Studio *studio, con
     add_playback(settings);
     add_voices(settings);
     add_importing(settings);
-    outer->Add(book_, 1, wxEXPAND | wxALL, 8);
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
+    outer->Add(book_, 1, wxEXPAND);
     Bind(wxEVT_BUTTON, &PreferencesDialog::on_ok, this, wxID_OK);
-    SetSizerAndFit(outer);
+    fit_window(this, outer);
     tab = std::max(0, std::min(tab, int(kTabs) - 1));
     book_->ChangeSelection(size_t(tab));
     first_[kGeneral] = check_updates_;
@@ -1445,20 +1438,19 @@ void PreferencesDialog::on_tab_key(wxKeyEvent &evt) {
     if (!on_tabs) first_[to]->SetFocus();
 }
 
-wxPanel *PreferencesDialog::add_tab(const wxString &title, wxBoxSizer *sizer) {
+wxPanel *PreferencesDialog::add_tab(const wxString &title) {
     wxPanel *page = new wxPanel(book_);
-    page->SetSizer(sizer);
     book_->AddPage(page, title);
     return page;
 }
 
 void PreferencesDialog::add_general(const Settings &settings) {
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
-    wxPanel *page = add_tab("General", outer);
-    check_updates_ = tick(page, "Check for &updates at startup", settings.check_updates,
+    wxPanel *page = add_tab("General");
+    check_updates_ = tick(page, outer, "Check for &updates at startup", settings.check_updates,
                           "Ask GitHub for a newer Singing Voice Studio whenever the program starts, and offer it if "
                           "there is one");
-    auto_preview_ = tick(page, K("&Preview notes as they change (Ctrl+Shift+P)"), settings.auto_preview,
+    auto_preview_ = tick(page, outer, K("&Preview notes as they change (Ctrl+Shift+P)"), settings.auto_preview,
                          "Hear a note whenever its pitch or length is nudged");
 
     // the engine, then its voices, as Track settings has them; the one in
@@ -1478,28 +1470,30 @@ void PreferencesDialog::add_general(const Settings &settings) {
         }
         if (v.id == current) engine = int(engine_names_.size()) - 1;
     }
-    wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
-    engine_ = new wxChoice(page, wxID_ANY, wxDefaultPosition, wxSize(170, -1), names);
+    new_group(page, outer);
+    engine_ = new wxChoice(page, wxID_ANY, wxDefaultPosition, sized(page, kChoiceWidth), names);
     engine_->SetSelection(engine);
-    labelled(page, row, "Starting engine", engine_);
-    voice_ = new wxChoice(page, wxID_ANY, wxDefaultPosition, wxSize(200, -1));
-    labelled(page, row, "Starting voice", voice_, 0, "what a new song or track sings with");
-    outer->Add(row, 0, wxEXPAND);
+    labelled(page, outer, "Starting engine", engine_);
+    voice_ = new wxChoice(page, wxID_ANY, wxDefaultPosition, sized(page, kChoiceWidth));
+    labelled(page, outer, "Starting voice", voice_, 0, "what a new song or track sings with");
     fill_voices(current);
     engine_->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) { fill_voices(-1); });
 
-    volume_step_ = spin(page, 1, kMaxVolumeStep, settings.volume_step, 80);
+    new_group(page, outer);
+    volume_step_ = spin(page, 1, kMaxVolumeStep, settings.volume_step);
     labelled(page, outer, "Volume step", volume_step_, 0, K("per cent, for Ctrl+Shift+Up and Down on a track"));
-    pan_step_ = spin(page, 1, kMaxPanStep, settings.pan_step, 80);
+    pan_step_ = spin(page, 1, kMaxPanStep, settings.pan_step);
     labelled(page, outer, "Pan step", pan_step_, 0, K("for Ctrl+Shift+Right and Left on a track"));
+    page->SetSizer(laid_out(page, outer));
 }
 
 void PreferencesDialog::add_playback(const Settings &settings) {
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
-    wxPanel *page = add_tab("Playback", outer);
-    follow_ = tick(page, K("&Notes follow playback (Ctrl+Shift+F)"), settings.follow_playback,
+    wxPanel *page = add_tab("Playback");
+    follow_ = tick(page, outer, K("&Notes follow playback (Ctrl+Shift+F)"), settings.follow_playback,
                    "While the song plays, every track's cursor moves to the note being sung, and stays there when it "
                    "stops");
+    new_group(page, outer);
     devices_ = Player::devices();
     wxArrayString names;
     names.Add("The system's own");
@@ -1514,73 +1508,78 @@ void PreferencesDialog::add_playback(const Settings &settings) {
         names.Add(W(settings.sound_device + " (not connected)"));
         at = int(devices_.size());
     }
-    device_ = new wxChoice(page, wxID_ANY, wxDefaultPosition, wxSize(340, -1), names);
+    device_ = new wxChoice(page, wxID_ANY, wxDefaultPosition, sized(page, kChoiceWidth), names);
     device_->SetSelection(at);
     labelled(page, outer, "Sound device", device_, 0, "what the program plays through");
-    metronome_ = spin(page, kMinMetronome, kMaxMetronome, settings.metronome_volume, 80);
+    metronome_ = spin(page, kMinMetronome, kMaxMetronome, settings.metronome_volume);
     labelled(page, outer, "Metronome volume", metronome_, 0, "per cent; 100 is its usual");
-    keep_metronome_ = tick(page, "&Keep the metronome on or off as it was left", settings.keep_metronome,
+    keep_metronome_ = tick(page, outer, "&Keep the metronome on or off as it was left", settings.keep_metronome,
                            K("Otherwise it is off whenever the program starts, until Ctrl+M"));
+    page->SetSizer(laid_out(page, outer));
 }
 
 void PreferencesDialog::add_voices(const Settings &settings) {
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
-    wxPanel *page = add_tab("Voices", outer);
-    own_path_ = tick(page, K("Sing VocalWriter's voices through its own &sequencer (Ctrl+Shift+V)"),
+    wxPanel *page = add_tab("Voices");
+    own_path_ = tick(page, outer, K("Sing VocalWriter's voices through its own &sequencer (Ctrl+Shift+V)"),
                      settings.vocalwriter_own_path,
                      "Sample for sample as VocalWriter 2.0 sang them; otherwise phrase by phrase, as the other engines "
                      "sing");
-    unfinished_ = tick(page, K("Show &unfinished VocalWriter voices (Ctrl+Shift+U)"), settings.show_unfinished_voices,
+    unfinished_ = tick(page, outer, K("Show &unfinished VocalWriter voices (Ctrl+Shift+U)"), settings.show_unfinished_voices,
                        "Offer Miles, Ellen1, Kae1, Sonny1, Ed1 and Cellos, which VocalWriter never finished, in the "
                        "track settings and controllers too");
-    octaves_ = tick(page,
+    octaves_ = tick(page, outer,
                     K("Compensate for the different &octave of certain instruments when using GM Soundbank during "
                       "playback and export (Ctrl+Shift+O)"),
                     settings.octave_instruments,
                     "The GM Soundbank plays programs 29 - 32, 34, 36, 37, 53, 80, 86, 96, 100 and 101 an octave up, "
                     "and 98 and 102 an octave down; the notes stay as they are, and SoundFonts play them as written");
+    new_group(page, outer);
     was_folder_ = settings.panthera_folder;
-    panthera_ = new wxTextCtrl(page, wxID_ANY, W(was_folder_), wxDefaultPosition, wxSize(340, -1));
+    panthera_ = new wxTextCtrl(page, wxID_ANY, W(was_folder_), wxDefaultPosition, sized(page, kChoiceWidth));
     labelled(page, outer, "Panthera folder", panthera_, 1, "for the MacinTalk voices");
     wxButton *browse = new wxButton(page, wxID_ANY, "&Browse...");
     browse->Bind(wxEVT_BUTTON, &PreferencesDialog::on_browse, this);
-    outer->Add(browse, 0, wxALL, 6);
+    put_beside(panthera_, browse);
     wxStaticText *about = new wxStaticText(
         page, wxID_ANY,
         "The MacinTalk voices are Apple's, run by Panthera. Leave the folder empty to find them where Panthera's NVDA "
         "add-on puts them. Otherwise name NVDA's configuration folder, or a folder holding panthera_host.exe and the "
         "tiger, leopard, snowleopard and lion folders.");
-    about->Wrap(480);
-    outer->Add(about, 0, wxALL, 8);
+    about->Wrap(sized(this, 480).x);
+    new_group(page, outer);
+    outer->Add(about);
+    page->SetSizer(laid_out(page, outer));
 }
 
 void PreferencesDialog::add_importing(const Settings &settings) {
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
-    wxPanel *page = add_tab("Importing", outer);
-    close_rests_ = tick(page, "&Close short rests when importing MIDI", settings.close_rests,
+    wxPanel *page = add_tab("Importing");
+    close_rests_ = tick(page, outer, "&Close short rests when importing MIDI", settings.close_rests,
                         "A MIDI file often leaves a little gap between two notes. With this on, a rest between two "
                         "notes no longer than the length below is taken out and the note before it held on, so the "
                         "line is sung legato. A VocalWriter song is made for VocalWriter already and keeps its rests.");
     was_beats_ = settings.close_rests_beats;
-    beats_ = new wxTextCtrl(page, wxID_ANY, W(fmt_g(was_beats_)), wxDefaultPosition, wxSize(80, -1));
-    labelled(page, outer, "Longest rest to close", beats_, 0, "in beats; 0.25 is a sixteenth note");
+    beats_ = new wxTextCtrl(page, wxID_ANY, W(fmt_g(was_beats_)), wxDefaultPosition, sized(page, kNumberWidth));
+    labelled(page, under_tick(page, outer), "Longest rest to close", beats_, 0, "in beats; 0.25 is a sixteenth note");
     enable_labelled(beats_, settings.close_rests);
     close_rests_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &) { enable_labelled(beats_, close_rests_->GetValue()); });
     // whatever the length, and with the box above ticked or not
-    close_words_ = tick(page, "Always close a rest in the &middle of a word", settings.close_word_rests,
+    close_words_ = tick(page, outer, "Always close a rest in the &middle of a word", settings.close_word_rests,
                         "A rest between two syllables of one word, as \"al-\" and \"right\" with a gap between them, is "
                         "taken out however long it is, the syllable before it held on.");
-    velocities_ = tick(page, K("Remove note &velocities from sung tracks (Ctrl+Shift+E)"),
+    velocities_ = tick(page, outer, K("Remove note &velocities from sung tracks (Ctrl+Shift+E)"),
                        settings.remove_note_velocities,
                        "The sung parts of a MIDI file keep the track's velocity alone.");
-    volumes_ = tick(page, K("Remove v&olume changes from sung tracks (Ctrl+Shift+L)"), settings.remove_volume_changes,
+    volumes_ = tick(page, outer, K("Remove v&olume changes from sung tracks (Ctrl+Shift+L)"), settings.remove_volume_changes,
                     "The sung parts of a MIDI file keep the track's volume alone, without the swells on their notes.");
-    held_ = tick(page,
+    held_ = tick(page, outer,
                  K("Sing a vowel &held over several notes on its first sound, on import and in Add word "
                    "(Ctrl+Shift+D)"),
                  settings.plain_held_vowels,
                  "The vowel's whole sound on the last note alone: \"day\" over three notes is d EH, EH, EY rather than "
                  "d EY, EY, EY; YU on the first alone, \"few\" as f YU, UW, UW.");
+    page->SetSizer(laid_out(page, outer));
 }
 
 //: The voice box for the engine chosen, with `select` chosen in it if it is
@@ -1675,11 +1674,11 @@ SoundbankDialog::SoundbankDialog(wxWindow *parent, const std::vector<SoundFontFi
     : wxDialog(parent, wxID_ANY, "Soundbank manager"), fonts_(fonts), default_(default_bank) {
     for (const SoundFontFile &f : fonts_) infos_.push_back(read_soundfont(f.path, f.slot));
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
-    list_ = new ReportList(this, wxLC_REPORT | wxLC_SINGLE_SEL, wxSize(520, 180));
-    list_->InsertColumn(0, "SoundFont", wxLIST_FORMAT_LEFT, 150);
-    list_->InsertColumn(1, "Sounds", wxLIST_FORMAT_LEFT, 90);
-    list_->InsertColumn(2, "Voice numbers", wxLIST_FORMAT_LEFT, 100);
-    list_->InsertColumn(3, "File", wxLIST_FORMAT_LEFT, 170);
+    list_ = new ReportList(this, wxLC_REPORT | wxLC_SINGLE_SEL, sized(this, 520, 180));
+    list_->AddColumn("SoundFont", 150);
+    list_->AddColumn("Sounds", 90);
+    list_->AddColumn("Voice numbers", 100);
+    list_->AddColumn("File", 170, 1);
     list_->OnSelected([this] { show_remove(); });
     list_->OnKey([this](wxKeyEvent &e) {
         if (e.GetKeyCode() == WXK_DELETE && !e.HasAnyModifiers() && list_->FirstSelected() >= 0) {
@@ -1693,11 +1692,12 @@ SoundbankDialog::SoundbankDialog(wxWindow *parent, const std::vector<SoundFontFi
     // Remove comes before Load, and only while there is something to remove
     remove_ = new wxButton(this, wxID_ANY, "&Remove");
     remove_->Bind(wxEVT_BUTTON, &SoundbankDialog::on_remove, this);
-    outer->Add(remove_, 0, wxALL, 6);
-    load_ = new wxButton(this, wxID_ANY, "&Load soundfont...");
+    put(outer, remove_);
+    load_ = new wxButton(this, wxID_ANY, "&Load SoundFont...");
     load_->Bind(wxEVT_BUTTON, &SoundbankDialog::on_load, this);
-    outer->Add(load_, 0, wxALL, 6);
-    bank_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxSize(300, -1));
+    put(outer, load_);
+    new_group(this, outer);
+    bank_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, sized(this, 300));
     bank_->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) {
         int i = bank_->GetSelection();
         default_ = i > 0 && size_t(i) <= fonts_.size() ? fonts_[size_t(i - 1)].path : std::string();
@@ -1705,9 +1705,8 @@ SoundbankDialog::SoundbankDialog(wxWindow *parent, const std::vector<SoundFontFi
     labelled(this, outer, "&Default soundbank", bank_, 0,
              "plays the parts of an imported MIDI file that are not sung; a VocalWriter song's instruments are "
              "always played by the GM Soundbank");
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
     fill(fonts_.empty() ? -1 : 0);
-    SetSizerAndFit(outer);
+    fit_window(this, outer);
     if (fonts_.empty()) load_->SetFocus();
     else list_->SetFocus();
 }
@@ -1756,13 +1755,13 @@ void SoundbankDialog::show_remove() {
 }
 
 void SoundbankDialog::on_load(wxCommandEvent &) {
-    wxFileDialog pick(this, "Load soundfont", "", "", "SoundFonts (*.sf2)|*.sf2|All files (*.*)|*.*",
+    wxFileDialog pick(this, "Load SoundFont", "", "", "SoundFonts (*.sf2)|*.sf2|All files (*.*)|*.*",
                       wxFD_OPEN | wxFD_FILE_MUST_EXIST);
     if (pick.ShowModal() != wxID_OK) return;
     std::string path = U(pick.GetPath());
     for (size_t i = 0; i < fonts_.size(); ++i)
         if (fonts_[i].path == path) {
-            wxMessageBox(W(base_name(path) + " is loaded already."), "Load soundfont", wxOK | wxICON_INFORMATION, this);
+            wxMessageBox(W(base_name(path) + " is loaded already."), "Load SoundFont", wxOK | wxICON_INFORMATION, this);
             fill(int(i));
             list_->SetFocus();
             return;
@@ -1776,7 +1775,7 @@ void SoundbankDialog::on_load(wxCommandEvent &) {
     }
     SoundFontInfo info = read_soundfont(path, slot);
     if (!info.error.empty()) {
-        wxMessageBox(W(base_name(path) + " cannot be loaded: " + info.error + "."), "Load soundfont",
+        wxMessageBox(W(base_name(path) + " cannot be loaded: " + info.error + "."), "Load SoundFont",
                      wxOK | wxICON_ERROR, this);
         return;
     }
@@ -1806,11 +1805,12 @@ ImportPartsDialog::ImportPartsDialog(wxWindow *parent, const wxArrayString &part
         this, wxID_ANY,
         "What should be imported? Space ticks or unticks a part. Every part, the first, ticks or unticks them "
         "all, so untick it to choose a few.");
-    about->Wrap(380);
-    outer->Add(about, 0, wxALL, 8);
-    list_ = new ReportList(this, wxLC_REPORT | wxLC_SINGLE_SEL, wxSize(380, 220));
+    about->Wrap(sized(this, 380).x);
+    outer->Add(about);
+    new_group(this, outer);
+    list_ = new ReportList(this, wxLC_REPORT | wxLC_SINGLE_SEL, sized(this, 380, 220));
     list_->EnableChecks();
-    list_->InsertColumn(0, "Part", wxLIST_FORMAT_LEFT, 350);
+    list_->AddColumn("Part", 350, 1);
     list_->InsertItem(0, "Every part, one track each");
     for (size_t i = 0; i < parts.size(); ++i) list_->InsertItem(long(i + 1), parts[i]);
     for (int i = 0; i < list_->GetItemCount(); ++i) list_->SetChecked(i, true);
@@ -1828,9 +1828,8 @@ ImportPartsDialog::ImportPartsDialog(wxWindow *parent, const wxArrayString &part
         if (ready()) EndModal(wxID_OK);
     });
     caption(this, outer, "Parts", list_, 1);
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
     Bind(wxEVT_BUTTON, &ImportPartsDialog::on_ok, this, wxID_OK);
-    SetSizerAndFit(outer);
+    fit_window(this, outer);
     list_->SelectRow(0);
     list_->FocusRow(0);
     list_->SetFocus();
@@ -1876,31 +1875,31 @@ LyricTrackDialog::LyricTrackDialog(wxWindow *parent, const wxArrayString &parts)
                                            "track are they sung on? That track is the one that sings. If much of "
                                            "them falls outside its notes, you are asked next which track sings "
                                            "the rest.");
-    about->Wrap(380);
-    outer->Add(about, 0, wxALL, 8);
-    choice_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxSize(300, -1), parts);
+    about->Wrap(sized(this, 380).x);
+    outer->Add(about);
+    new_group(this, outer);
+    choice_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, sized(this, 300), parts);
     labelled(this, outer, "Sung track", choice_, 1);
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
-    SetSizerAndFit(outer);
+    fit_window(this, outer);
     // the first chosen, so a screen reader has a track to read, not a blank
     if (!parts.empty()) choice_->SetSelection(0);
-    choice_->SetFocus();
+    start_on(choice_);
 }
 
 LyricRestDialog::LyricRestDialog(wxWindow *parent, const wxString &about, const wxArrayString &parts)
     : wxDialog(parent, wxID_ANY, "Import MIDI") {
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
     wxStaticText *text = new wxStaticText(this, wxID_ANY, about);
-    text->Wrap(380);
-    outer->Add(text, 0, wxALL, 8);
-    choice_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxSize(300, -1), parts);
+    text->Wrap(sized(this, 380).x);
+    outer->Add(text);
+    new_group(this, outer);
+    choice_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, sized(this, 300), parts);
     labelled(this, outer, "Track for the rest of the lyrics", choice_, 1);
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
+    fit_window(this, outer);
     // Cancel goes on with the import, the rest of the lyrics where they are
     if (wxWindow *none = FindWindow(wxID_CANCEL)) none->SetLabel("&None");
-    SetSizerAndFit(outer);
     if (!parts.empty()) choice_->SetSelection(0);
-    choice_->SetFocus();
+    start_on(choice_);
 }
 
 SungPartsDialog::SungPartsDialog(wxWindow *parent, const wxArrayString &parts)
@@ -1912,11 +1911,12 @@ SungPartsDialog::SungPartsDialog(wxWindow *parent, const wxArrayString &parts)
                       "ticked sings ") +
           kDefaultPhoneme + " on every note until words are put on it; the others, and every track if none is "
                             "ticked, are played by the default soundbank."));
-    about->Wrap(380);
-    outer->Add(about, 0, wxALL, 8);
-    list_ = new ReportList(this, wxLC_REPORT | wxLC_SINGLE_SEL, wxSize(380, 220));
+    about->Wrap(sized(this, 380).x);
+    outer->Add(about);
+    new_group(this, outer);
+    list_ = new ReportList(this, wxLC_REPORT | wxLC_SINGLE_SEL, sized(this, 380, 220));
     list_->EnableChecks();
-    list_->InsertColumn(0, "Part", wxLIST_FORMAT_LEFT, 350);
+    list_->AddColumn("Part", 350, 1);
     for (size_t i = 0; i < parts.size(); ++i) list_->InsertItem(long(i), parts[i]);
     // Enter is OK, as in ImportPartsDialog: Windows gives Space, the tick,
     // to the list's activation too
@@ -1931,8 +1931,7 @@ SungPartsDialog::SungPartsDialog(wxWindow *parent, const wxArrayString &parts)
         EndModal(wxID_OK);
     });
     caption(this, outer, "Sung tracks", list_, 1);
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
-    SetSizerAndFit(outer);
+    fit_window(this, outer);
     if (!parts.empty()) {
         list_->SelectRow(0);
         list_->FocusRow(0);
@@ -1951,14 +1950,15 @@ SongSettingsDialog::SongSettingsDialog(wxWindow *parent, const Song &song, bool 
     : wxDialog(parent, wxID_ANY, "Song settings"), was_sig_(song.sig), was_end_(song.end),
       end_shown_(W(end_text(song.end, song.meter()))) {
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
-    tempo_ = spin(this, int(kMinBpm), int(kMaxBpm), int(song.bpm), 80);
+    tempo_ = spin(this, int(kMinBpm), int(kMaxBpm), int(song.bpm));
     labelled(this, outer, "Tempo", tempo_, 0, "beats per minute at the start; a controller changes it");
-    sig_ = new wxTextCtrl(this, wxID_ANY, W(format_sig(song.sig)), wxDefaultPosition, wxSize(60, -1));
+    sig_ = new wxTextCtrl(this, wxID_ANY, W(format_sig(song.sig)), wxDefaultPosition, sized(this, kNumberWidth));
     labelled(this, outer, "Time signature", sig_, 0, "as 4/4, where the bars fall from the start; a controller changes it");
-    end_ = new wxTextCtrl(this, wxID_ANY, end_shown_, wxDefaultPosition, wxSize(80, -1));
+    end_ = new wxTextCtrl(this, wxID_ANY, end_shown_, wxDefaultPosition, sized(this, kNumberWidth));
     labelled(this, outer, "Song end", end_, 0,
              "bar and beat, as 12 1, where an export stops; empty is a beat after the last note");
-    consonants_ = spin(this, 10, 100, int(std::lrint(song.consonants * 100)), 80);
+    new_group(this, outer);
+    consonants_ = spin(this, 10, 100, int(std::lrint(song.consonants * 100)));
     labelled(this, outer, "Consonant length", consonants_, 0,
              "100 is natural, 40 clips them hard against the vowels");
 
@@ -1976,25 +1976,26 @@ SongSettingsDialog::SongSettingsDialog(wxWindow *parent, const Song &song, bool 
         anticipate_->SetToolTip("VocalWriter's voices sing their consonants before the beat themselves, as "
                                 "VocalWriter did; this is for the other engines.");
     }
-    outer->Add(anticipate_, 0, wxALL, 6);
+    put(outer, anticipate_);
+    new_group(this, outer);
 
-    room_ = spin(this, 0, 100, song.reverb.first, 80);
+    room_ = spin(this, 0, 100, song.reverb.first);
     labelled(this, outer, "Reverb room", room_, 0, "how big the space is; VocalWriter used 40");
-    wet_ = spin(this, 0, 100, song.reverb.second, 80);
+    wet_ = spin(this, 0, 100, song.reverb.second);
     labelled(this, outer, "Reverb amount", wet_, 0, "per cent heard; 0 is none at all, VocalWriter used 24");
+    new_group(this, outer);
 
     size_t n;
     const VoiceControl *c = voice_controls(&n);
     for (size_t i = 0; i < n; ++i) {
-        wxSpinCtrl *s = spin(this, c[i].lo, c[i].hi, song.voice.*(c[i].field), 90);
+        wxSpinCtrl *s = spin(this, c[i].lo, c[i].hi, song.voice.*(c[i].field));
         labelled(this, outer, c[i].label, s, 0, c[i].hint);
         voice_ctrls_.push_back({&c[i], s});
     }
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
     Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
         if (check_spin(this, tempo_) && check_sig(this, sig_) && check_end(this, end_) && check_spins(this)) e.Skip();
     }, wxID_OK);
-    SetSizerAndFit(outer);
+    fit_window(this, outer);
     tempo_->SetFocus();
 }
 
@@ -2013,8 +2014,9 @@ void SongSettingsDialog::apply(Song &song) const {
 
 // -- ControllerDialog --------------------------------------------------------------------
 
-ControllerDialog::ControllerDialog(wxWindow *parent, Studio *studio, const Note &controller, int voice_before)
-    : wxDialog(parent, wxID_ANY, "Controller"), note_(controller), voices_(studio->voice_list()) {
+ControllerDialog::ControllerDialog(wxWindow *parent, Studio *studio, const Note &controller, int voice_before,
+                                   bool adding)
+    : wxDialog(parent, wxID_ANY, adding ? "Add controller" : "Edit controller"), note_(controller), voices_(studio->voice_list()) {
     outer_ = new wxBoxSizer(wxVERTICAL);
     // What it changes comes first, and only that one's fields follow it, so
     // Tab goes from the choice to them and on to OK.
@@ -2023,7 +2025,7 @@ ControllerDialog::ControllerDialog(wxWindow *parent, Studio *studio, const Note 
     kinds.Add("Tempo change");
     kinds.Add("Time signature change");
     kinds.Add("Pan change");
-    kind_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxSize(220, -1), kinds);
+    kind_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, sized(this, kChoiceWidth), kinds);
     labelled(this, outer_, "Controller", kind_, 0, "what it changes from here on");
 
     // the voice as a track's is chosen: the engine, then its voice
@@ -2041,11 +2043,11 @@ ControllerDialog::ControllerDialog(wxWindow *parent, Studio *studio, const Note 
         }
         if (v.id == start) engine = int(engine_names_.size()) - 1;
     }
-    wxBoxSizer *voice_group = new wxBoxSizer(wxHORIZONTAL);
-    engine_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxSize(170, -1), engines);
+    wxBoxSizer *voice_group = new wxBoxSizer(wxVERTICAL);
+    engine_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, sized(this, kChoiceWidth), engines);
     if (!engines.empty()) engine_->SetSelection(engine);
     labelled(this, voice_group, "Engine", engine_);
-    voice_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxSize(200, -1));
+    voice_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, sized(this, kChoiceWidth));
     labelled(this, voice_group, "Voice", voice_);
     outer_->Add(voice_group, 0, wxEXPAND);
     groups_.push_back(voice_group);
@@ -2054,7 +2056,7 @@ ControllerDialog::ControllerDialog(wxWindow *parent, Studio *studio, const Note 
 
     wxBoxSizer *tempo_group = new wxBoxSizer(wxVERTICAL);
     tempo_ = new wxTextCtrl(this, wxID_ANY, controller.tempo > 0 ? W(fmt_g(controller.tempo)) : wxString(),
-                            wxDefaultPosition, wxSize(80, -1));
+                            wxDefaultPosition, sized(this, kNumberWidth));
     labelled(this, tempo_group, "Tempo change (applies to the entire song)", tempo_, 0,
              "beats per minute from here on, 5 to 500");
     outer_->Add(tempo_group, 0, wxEXPAND);
@@ -2062,7 +2064,7 @@ ControllerDialog::ControllerDialog(wxWindow *parent, Studio *studio, const Note 
 
     wxBoxSizer *sig_group = new wxBoxSizer(wxVERTICAL);
     sig_ = new wxTextCtrl(this, wxID_ANY, controller.sig ? W(format_sig(*controller.sig)) : wxString(),
-                          wxDefaultPosition, wxSize(80, -1));
+                          wxDefaultPosition, sized(this, kNumberWidth));
     labelled(this, sig_group, "Time signature change (applies to the entire song)", sig_, 0,
              "as 3/4 or 6/8, from here on; a new bar begins here");
     outer_->Add(sig_group, 0, wxEXPAND);
@@ -2070,7 +2072,7 @@ ControllerDialog::ControllerDialog(wxWindow *parent, Studio *studio, const Note 
 
     wxBoxSizer *pan_group = new wxBoxSizer(wxVERTICAL);
     pan_ = new wxTextCtrl(this, wxID_ANY, controller.pan ? W(std::to_string(*controller.pan)) : wxString(),
-                          wxDefaultPosition, wxSize(80, -1));
+                          wxDefaultPosition, sized(this, kNumberWidth));
     labelled(this, pan_group, "Pan", pan_, 0, "-100 (left) to 100 (right) from here on, whatever sings the track");
     outer_->Add(pan_group, 0, wxEXPAND);
     groups_.push_back(pan_group);
@@ -2089,7 +2091,7 @@ ControllerDialog::ControllerDialog(wxWindow *parent, Studio *studio, const Note 
         if (!control_reaches(k.key, voice_before) && !has) continue;
         wxString shown = has ? W(fmt_g(it->second.front().second)) : wxString();
         wxBoxSizer *group = new wxBoxSizer(wxVERTICAL);
-        wxTextCtrl *field = new wxTextCtrl(this, wxID_ANY, shown, wxDefaultPosition, wxSize(80, -1));
+        wxTextCtrl *field = new wxTextCtrl(this, wxID_ANY, shown, wxDefaultPosition, sized(this, kNumberWidth));
         std::string key = k.key, reach;
         if (key == "volume") reach = "; every voice and instrument";
         else if (key != "sustain")
@@ -2110,11 +2112,10 @@ ControllerDialog::ControllerDialog(wxWindow *parent, Studio *studio, const Note 
         }
     kind_->SetSelection(kind);
     kind_->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) { show_kind(); });
-    outer_->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
     Bind(wxEVT_BUTTON, &ControllerDialog::on_ok, this, wxID_OK);
-    SetSizer(outer_);
+    fit_window(this, outer_);
     show_kind();
-    kind_->SetFocus();
+    start_on(kind_);
 }
 
 //: Only the field of the kind chosen is checked: the others are not there.
@@ -2135,8 +2136,7 @@ void ControllerDialog::on_ok(wxCommandEvent &evt) {
 void ControllerDialog::show_kind() {
     int k = kind_->GetSelection();
     for (size_t i = 0; i < groups_.size(); ++i) outer_->Show(groups_[i], int(i) == k, true);
-    Layout();
-    Fit();
+    refit(this);
 }
 
 //: The voice box for the engine chosen, `select` chosen in it if it is
@@ -2203,28 +2203,28 @@ MidiChannelsDialog::MidiChannelsDialog(wxWindow *parent, const std::vector<const
         this, wxID_ANY,
         "The MIDI channel each track goes out on. MIDI has sixteen, so tracks may share one; in General MIDI "
         "channel 10 is the drum kit's.");
-    about->Wrap(380);
-    outer->Add(about, 0, wxALL, 8);
+    about->Wrap(sized(this, 380).x);
+    outer->Add(about);
+    new_group(this, outer);
     // scrolled, for a song of many tracks
     wxScrolledWindow *rows = new wxScrolledWindow(this, wxID_ANY);
     wxBoxSizer *inner = new wxBoxSizer(wxVERTICAL);
     wxArrayString numbers;
     for (int c = 1; c <= 16; ++c) numbers.Add(wxString::Format("%d", c));
     for (size_t k = 0; k < tracks.size(); ++k) {
-        wxChoice *choice = new wxChoice(rows, wxID_ANY, wxDefaultPosition, wxSize(80, -1), numbers);
+        wxChoice *choice = new wxChoice(rows, wxID_ANY, wxDefaultPosition, sized(rows, kNumberWidth), numbers);
         choice->SetSelection(k < channels.size() ? std::max(0, std::min(15, channels[k])) : 0);
         labelled(rows, inner, W(tracks[k]->name), choice, 0, "MIDI channel");
         choices_.push_back(choice);
     }
-    rows->SetSizer(inner);
+    rows->SetSizer(line_up(rows, inner));
     rows->SetScrollRate(0, 10);
     inner->Fit(rows);
     wxSize all = inner->GetMinSize();
     rows->SetMinSize(wxSize(all.x + 30, std::min(all.y, 420)));
-    outer->Add(rows, 1, wxEXPAND | wxALL, 4);
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
-    SetSizerAndFit(outer);
-    if (!choices_.empty()) choices_[0]->SetFocus();
+    outer->Add(rows, 1, wxEXPAND);
+    fit_window(this, outer);
+    if (!choices_.empty()) start_on(choices_[0]);
 }
 
 std::vector<int> MidiChannelsDialog::channels() const {
@@ -2236,10 +2236,10 @@ std::vector<int> MidiChannelsDialog::channels() const {
 // -- TrackDialog --------------------------------------------------------------------------
 
 TrackDialog::TrackDialog(wxWindow *parent, Studio *studio, const Track &track)
-    : wxDialog(parent, wxID_ANY, "Track"), studio_(studio) {
+    : wxDialog(parent, wxID_ANY, "Track settings"), studio_(studio) {
     for (const auto &v : voice_changes(track)) changes_to_vocalwriter_ = changes_to_vocalwriter_ || uses_velocity(v.second);
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
-    name_ = new wxTextCtrl(this, wxID_ANY, W(track.name), wxDefaultPosition, wxSize(220, -1));
+    name_ = new wxTextCtrl(this, wxID_ANY, W(track.name), wxDefaultPosition, sized(this, kChoiceWidth));
     labelled(this, outer, "Name", name_);
 
     // The engine first, then its voices: VocalWriter's by program number,
@@ -2264,13 +2264,11 @@ TrackDialog::TrackDialog(wxWindow *parent, Studio *studio, const Track &track)
             }
     wxArrayString engine_names;
     for (const Engine &e : engines_) engine_names.Add(W(e.available ? e.name : e.name + " (not installed)"));
-    wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
-    engine_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxSize(170, -1), engine_names);
+    engine_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, sized(this, kChoiceWidth), engine_names);
     engine_->SetSelection(int(engine));
-    labelled(this, row, "Engine", engine_);
-    voice_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxSize(200, -1));
-    labelled(this, row, "Voice", voice_);
-    outer->Add(row, 0, wxEXPAND);
+    labelled(this, outer, "Engine", engine_);
+    voice_ = new wxChoice(this, wxID_ANY, wxDefaultPosition, sized(this, kChoiceWidth));
+    labelled(this, outer, "Voice", voice_);
     fill_voices(current);
     engine_->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) {
         fill_voices(-1);
@@ -2281,39 +2279,43 @@ TrackDialog::TrackDialog(wxWindow *parent, Studio *studio, const Track &track)
         if (i >= 0 && i < int(ids_.size())) engines_[size_t(std::max(0, engine_->GetSelection()))].last = ids_[size_t(i)];
     });
 
-    volume_ = spin(this, 0, kMaxVolume, track.volume, 80);
+    new_group(this, outer);
+    volume_ = spin(this, 0, kMaxVolume, track.volume);
     labelled(this, outer, "Volume", volume_, 0, "per cent");
-    pan_ = spin(this, -100, 100, track.pan, 80);
+    pan_ = spin(this, -100, 100, track.pan);
     labelled(this, outer, "Pan", pan_, 0, "-100 far left to 100 far right");
-    velocity_ = spin(this, 1, 127, track.velocity, 80);
+    velocity_ = spin(this, 1, 127, track.velocity);
     labelled(this, outer, "Velocity", velocity_, 0,
              "how hard the notes are sung or struck, by VocalWriter's voices and the instruments only; "
              "VocalWriter's songs used about 114");
 
     own_consonants_ = new wxCheckBox(this, wxID_ANY, "&Consonant length just for this track");
     own_consonants_->SetValue(bool(track.consonants));
-    outer->Add(own_consonants_, 0, wxALL, 6);
+    new_group(this, outer);
+    put(outer, own_consonants_);
+    wxSizer *own = under_tick(this, outer);
     consonants_ = spin(this, 10, 100,
-                       int(std::lrint((track.consonants ? *track.consonants : studio->consonant_pct() / 100.0) * 100)),
-                       80);
-    labelled(this, outer, "Consonant length", consonants_, 0, "when the box above is ticked");
-    consonants_->Enable(bool(track.consonants));
+                       int(std::lrint((track.consonants ? *track.consonants : studio->consonant_pct() / 100.0) * 100)));
+    labelled(this, own, "Consonant length", consonants_, 0, "when the box above is ticked");
+    enable_labelled(consonants_, bool(track.consonants));
     own_consonants_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &) {
-        consonants_->Enable(own_consonants_->GetValue());
+        enable_labelled(consonants_, own_consonants_->GetValue());
     });
 
     // A part may be sung in a different space from the rest -- a lead dry in
     // front of a choir in a hall.
     own_reverb_ = new wxCheckBox(this, wxID_ANY, "&Reverb just for this track");
     own_reverb_->SetValue(bool(track.reverb));
-    outer->Add(own_reverb_, 0, wxALL, 6);
+    new_group(this, outer);
+    put(outer, own_reverb_);
+    own = under_tick(this, outer);
     Reverb shown = track.reverb ? *track.reverb : studio->song_reverb();
-    room_ = spin(this, 0, 100, shown.first, 80);
-    labelled(this, outer, "Reverb room", room_, 0, "when the box above is ticked");
-    wet_ = spin(this, 0, 100, shown.second, 80);
-    labelled(this, outer, "Reverb amount", wet_, 0, "per cent heard, when the box above is ticked");
-    room_->Enable(bool(track.reverb));
-    wet_->Enable(bool(track.reverb));
+    room_ = spin(this, 0, 100, shown.first);
+    labelled(this, own, "Reverb room", room_, 0, "when the box above is ticked");
+    wet_ = spin(this, 0, 100, shown.second);
+    labelled(this, own, "Reverb amount", wet_, 0, "per cent heard, when the box above is ticked");
+    enable_labelled(room_, bool(track.reverb));
+    enable_labelled(wet_, bool(track.reverb));
     own_reverb_->Bind(wxEVT_CHECKBOX, &TrackDialog::on_own_reverb, this);
 
     // The voice controls. Like the consonant length, a part follows the
@@ -2321,22 +2323,23 @@ TrackDialog::TrackDialog(wxWindow *parent, Studio *studio, const Track &track)
     // unticked are the song's, so ticking it starts from what you heard.
     own_voice_ = new wxCheckBox(this, wxID_ANY, "&Voice controls just for this track");
     own_voice_->SetValue(bool(track.voice));
-    outer->Add(own_voice_, 0, wxALL, 6);
+    new_group(this, outer);
+    put(outer, own_voice_);
+    own = under_tick(this, outer);
     VoiceStyle values = track.voice ? *track.voice : studio->song_voice();
     size_t n;
     const VoiceControl *c = voice_controls(&n);
     for (size_t i = 0; i < n; ++i) {
-        wxSpinCtrl *s = spin(this, c[i].lo, c[i].hi, values.*(c[i].field), 90);
-        labelled(this, outer, c[i].label, s, 0, c[i].hint);
-        s->Enable(bool(track.voice));
+        wxSpinCtrl *s = spin(this, c[i].lo, c[i].hi, values.*(c[i].field));
+        labelled(this, own, c[i].label, s, 0, c[i].hint);
+        enable_labelled(s, bool(track.voice));
         voice_ctrls_.push_back({&c[i], s});
     }
     own_voice_->Bind(wxEVT_CHECKBOX, &TrackDialog::on_own_voice, this);
     sync_velocity();
 
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
     Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) { if (check_spins(this)) e.Skip(); }, wxID_OK);
-    SetSizerAndFit(outer);
+    fit_window(this, outer);
     name_->SetFocus();
     // selected, so what is typed replaces the name, as in a field tabbed to
     name_->SelectAll();
@@ -2372,18 +2375,18 @@ void TrackDialog::sync_velocity() {
     // an instrument has no consonants and no voice to set up
     bool sings = e.voices.empty() || !is_instrument(e.voices.front().id);
     own_consonants_->Enable(sings);
-    consonants_->Enable(sings && own_consonants_->GetValue());
+    enable_labelled(consonants_, sings && own_consonants_->GetValue());
     own_voice_->Enable(sings);
-    for (auto &vc : voice_ctrls_) vc.second->Enable(sings && own_voice_->GetValue());
+    for (auto &vc : voice_ctrls_) enable_labelled(vc.second, sings && own_voice_->GetValue());
 }
 
 void TrackDialog::on_own_voice(wxCommandEvent &) {
-    for (auto &vc : voice_ctrls_) vc.second->Enable(own_voice_->GetValue());
+    for (auto &vc : voice_ctrls_) enable_labelled(vc.second, own_voice_->GetValue());
 }
 
 void TrackDialog::on_own_reverb(wxCommandEvent &) {
-    room_->Enable(own_reverb_->GetValue());
-    wet_->Enable(own_reverb_->GetValue());
+    enable_labelled(room_, own_reverb_->GetValue());
+    enable_labelled(wet_, own_reverb_->GetValue());
 }
 
 void TrackDialog::apply(Track &track) const {
@@ -2430,12 +2433,12 @@ TempoTrackDialog::TempoTrackDialog(wxWindow *parent, const Track &track) : wxDia
         this, wxID_ANY,
         "This track holds only the song's tempo and time signature changes. It sings nothing, so it has no voice, "
         "volume or pan; a note added to it makes it a part like any other.");
-    about->Wrap(380);
-    outer->Add(about, 0, wxALL, 8);
-    name_ = new wxTextCtrl(this, wxID_ANY, W(track.name), wxDefaultPosition, wxSize(220, -1));
+    about->Wrap(sized(this, 380).x);
+    outer->Add(about);
+    new_group(this, outer);
+    name_ = new wxTextCtrl(this, wxID_ANY, W(track.name), wxDefaultPosition, sized(this, 220));
     labelled(this, outer, "Name", name_);
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
-    SetSizerAndFit(outer);
+    fit_window(this, outer);
     name_->SetFocus();
     // selected, so what is typed replaces the name, as in a field tabbed to
     name_->SelectAll();
@@ -2453,24 +2456,24 @@ BackingDialog::BackingDialog(wxWindow *parent, const Track &track)
     : wxDialog(parent, wxID_ANY, "Backing track"), was_start_(track.audio_beat),
       start_shown_(W(fmt_g(std::nearbyint(track.audio_beat * 1000) / 1000))) {
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
-    name_ = new wxTextCtrl(this, wxID_ANY, W(track.name), wxDefaultPosition, wxSize(220, -1));
+    name_ = new wxTextCtrl(this, wxID_ANY, W(track.name), wxDefaultPosition, sized(this, 300));
     labelled(this, outer, "Name", name_);
-    path_ = new wxTextCtrl(this, wxID_ANY, W(track.audio), wxDefaultPosition, wxSize(420, -1));
+    path_ = new wxTextCtrl(this, wxID_ANY, W(track.audio), wxDefaultPosition, sized(this, 300));
     labelled(this, outer, "&File", path_, 1, "a WAV, MP3, FLAC or Ogg Vorbis file");
     wxButton *browse = new wxButton(this, wxID_ANY, "&Browse...");
     browse->Bind(wxEVT_BUTTON, &BackingDialog::on_browse, this);
-    outer->Add(browse, 0, wxALL, 6);
-    start_ = new wxTextCtrl(this, wxID_ANY, start_shown_, wxDefaultPosition, wxSize(80, -1));
+    put_beside(path_, browse);
+    start_ = new wxTextCtrl(this, wxID_ANY, start_shown_, wxDefaultPosition, sized(this, kNumberWidth));
     labelled(this, outer, "Starts at", start_, 0,
              "beats into the song the file begins, as a rest's length is written: 0 is the start, 1.25 a beat "
              "and a quarter in; below 0 leaves out that much of its opening");
-    volume_ = spin(this, 0, kMaxVolume, track.volume, 80);
+    new_group(this, outer);
+    volume_ = spin(this, 0, kMaxVolume, track.volume);
     labelled(this, outer, "Volume", volume_, 0, "per cent");
-    pan_ = spin(this, -100, 100, track.pan, 80);
+    pan_ = spin(this, -100, 100, track.pan);
     labelled(this, outer, "Pan", pan_, 0, "-100 far left to 100 far right");
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
     Bind(wxEVT_BUTTON, &BackingDialog::on_ok, this, wxID_OK);
-    SetSizerAndFit(outer);
+    fit_window(this, outer);
     name_->SetFocus();
     // selected, so what is typed replaces the name, as in a field tabbed to
     name_->SelectAll();
