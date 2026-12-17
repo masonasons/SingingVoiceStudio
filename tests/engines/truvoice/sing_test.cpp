@@ -178,6 +178,32 @@ double ten_period_pitch(const std::vector<float> &x, double t, double hz, double
     return y1 > 0 ? 10.0 * kSampleRate / (double(best) + off) : 0;
 }
 
+// Whether `hz` is the pitch of `x` around `t` seconds, in a voice that is half
+// noise, where a tracker takes the noise for a pitch an octave down. Over 300
+// ms its first, third and fifth harmonics stand out of the noise beside them,
+// and nothing stands halfway between harmonics, as it would an octave lower.
+bool sung_on(const std::vector<float> &x, double t, double hz) {
+    size_t a = size_t(std::max(0.0, t - 0.15) * kSampleRate), n = size_t(0.3 * kSampleRate);
+    if (a + n > x.size()) return false;
+    auto level = [&](double f) {
+        double re = 0, im = 0;
+        for (size_t i = 0; i < n; ++i) {
+            double w = x[a + i] * (0.5 - 0.5 * std::cos(2 * 3.14159265358979 * double(i) / double(n)));
+            double p = 2 * 3.14159265358979 * f * double(i) / kSampleRate;
+            re += w * std::cos(p);
+            im -= w * std::sin(p);
+        }
+        return 10 * std::log10(re * re + im * im + 1e-30);
+    };
+    double odd = 0, half = 0, noise = 0;
+    for (int m : {1, 3, 5}) {
+        odd += level(m * hz) / 3;
+        half += level((m - 0.5) * hz) / 3;
+        noise += (level((m - 0.3) * hz) + level((m + 0.3) * hz)) / 6;
+    }
+    return odd > noise + 15 && half < noise + 8;
+}
+
 void levels(Family &fam) {
     const char *vowels[] = {"IY", "IH", "EH", "AE", "AA", "UX", "AO", "UH", "OW", "UW"};
     for (const VoiceEntry &v : fam.voices()) {
@@ -300,7 +326,7 @@ void creak(Family &fam, const std::string &out) {
     std::printf("  %-14s %6s | %-13s %-13s %-13s %-13s\n", "", "", "R", "G", "S frac", "S retune");
     std::printf("  %-14s %6s | %6s %6s %6s %6s %6s %6s %6s %6s\n", "voice", "Hz", "period", "shim", "period", "shim",
                 "period", "shim", "period", "shim");
-    for (int v = 0; v < 11; ++v) {
+    for (int v = 0; v < int(fam.voices().size()); ++v) {
         tvtts_synth *s = tvtts_create(11025);
         tvtts_set_voice(s, v);
         // the engine's own AE, its middle frame, held for two seconds
@@ -392,9 +418,10 @@ int main(int argc, char **argv) {
         std::printf("  %d  %s\n", v.id, v.name.c_str());
         ids.insert(v.id);
     }
-    check(voices.size() == 11 && ids.size() == 11, "11 voices, every number different");
+    check(voices.size() == 17 && ids.size() == 17, "17 voices, every number different");
     check(voices.front().id == kTruVoiceBase && voices.front().name == "TruVoice Peter", "8000 is TruVoice Peter");
-    check(voices.back().id == kTruVoiceBase + 10 && voices.back().name == "TruVoice Frank", "8010 is TruVoice Frank");
+    check(voices[10].id == kTruVoiceBase + 10 && voices[10].name == "TruVoice Frank", "8010 is TruVoice Frank");
+    check(voices.back().id == kTruVoiceBase + 16 && voices.back().name == "TruVoice Wendy", "8016 is TruVoice Wendy");
 
     std::string bad = truvoice_self_check();
     check(bad.empty(), "phoneme table: all 57 VocalWriter phonemes map to TruVoice's codes, and the voices are the engine's" +
@@ -432,6 +459,23 @@ int main(int argc, char **argv) {
         check(!sung.stopped_short && secs >= curve.total() + sung.starts_before && peak <= 1.0f && peak > 0.05f,
               v.name + ": " + std::to_string(secs) + " s for " + std::to_string(curve.total()) +
                   " s of notes, peak " + std::to_string(peak) + " -> " + file);
+        // Half of Wendy is breath, which no tracker can be believed on: her
+        // notes are known by their harmonics, and the same measure has to
+        // refuse each an octave and a semitone either way.
+        if (v.name == "TruVoice Wendy") {
+            bool on = true, fooled = false;
+            for (size_t i = 0; i + 1 < p.notes.size(); ++i) {
+                if (p.notes[i].phonemes.back() == "EL") continue;
+                double mid = (curve.note_start(i) + curve.note_end(i)) / 2 + sung.starts_before;
+                double want = PitchCurve::midi_to_hz(p.notes[i].midi);
+                on = on && sung_on(sung.samples, mid, want);
+                for (double wrong : {0.5, 2.0, std::pow(2.0, 1 / 12.0), std::pow(2.0, -1 / 12.0)})
+                    fooled = fooled || sung_on(sung.samples, mid, want * wrong);
+            }
+            check(on, v.name + ": every note's harmonics stand out of her breath");
+            check(!fooled, v.name + ": and none of a note an octave or a semitone off");
+            continue;
+        }
         // The middle of each note's vowel, on its pitch to within 10 cents.
         // The voices that creak are sung on exact periods, the same way Peter
         // is below, and the engine's own test holds a creaking voice's periods
@@ -441,7 +485,7 @@ int main(int argc, char **argv) {
         // often, as it finds the shortest periods first. Of them it is asked
         // only that no note is a wrong one: nothing a semitone out.
         bool creaks = v.name == "TruVoice Grandpa Amos" || v.name == "TruVoice Melvin" || v.name == "TruVoice Alex" ||
-                      v.name == "TruVoice Frank";
+                      v.name == "TruVoice Frank" || v.name == "TruVoice Harry";
         double worst = 0;
         std::string each;
         for (size_t i = 0; i + 1 < p.notes.size(); ++i) {

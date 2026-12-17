@@ -172,6 +172,8 @@ $lic = @{
     "third_party\openbst\LICENSE" = "licenses\openbst (BeSTspeech).txt";
     "third_party\openevv\LICENSE" = "licenses\OpenEVV (Eloquence).txt";
     "third_party\openevv\NOTICE" = "licenses\OpenEVV (Eloquence) NOTICE.txt";
+    "third_party\opentv\LICENSE" = "licenses\OpenTV (TruVoice).txt";
+    "third_party\opentv\NOTICE" = "licenses\OpenTV (TruVoice) NOTICE.txt";
     "engine\README.md" = "licenses\VocalWriterC README.md"
 }
 foreach ($k in $lic.Keys) {

@@ -3,7 +3,7 @@
 // TruVoice is Centigram's text-to-speech system, the voice of Microsoft Agent,
 // grown out of the Speech Plus Prose 2000: third_party/opentv decompiles its
 // 1997 English engine into C, checked byte for byte against the original. The
-// program sings with its eleven American voices, the engine's tables compiled
+// program sings with its seventeen American voices, the engine's tables compiled
 // in (cmake/engines/truvoice.cmake), so it needs no data.
 //
 // TruVoice took the Prose 2000's phoneme codes and its twenty-two parameters,
@@ -22,11 +22,12 @@
 // it, and the engine puts the voice's jitter on it as it does on a pitch.
 //
 // The jitter is most of what makes a voice creak, Grandpa Amos most of all,
-// so the voices whose creak is heard -- he, Melvin and Alex, and Frank, whose
-// breath is -- are given their periods to a 256th of a sample and the engine's
-// own sound is what is heard: it plays whole samples, a period a sample longer
-// whenever the fractions add up to one, so the pitch is exact and the creak,
-// the shimmer and the breath are the engine's (kCreaks). Retuned afterwards,
+// so the voices whose creak is heard -- he, Melvin and Alex, and Frank, Harry
+// and Wendy, whose breath is -- are given their periods to a 256th of a sample
+// and the engine's own sound is what is heard: it plays whole samples, a
+// period a sample longer whenever the fractions add up to one, so the pitch is
+// exact and the creak, the shimmer and the breath are the engine's (kCreaks).
+// Retuned afterwards,
 // as the other engines are, laid down again at the curve's even spacing, the
 // creak was ironed out. The steady voices have no jitter at the notes they
 // sing for a pattern of periods a sample apart to hide in, and it is heard as
@@ -80,7 +81,7 @@ constexpr int kAF = 1, kAB = 8;
 constexpr int kFN = 16;
 //: the second formant
 constexpr int kF2 = 10;
-constexpr int kVoiceCount = 11;
+constexpr int kVoiceCount = 17;
 //: The most notes to a piece. The engine takes a phrase of any length, and
 //: cutting one is heard; this only bounds the matching (match), whose table
 //: grows with the square of a piece's length: five hundred notes, minutes of
@@ -128,23 +129,29 @@ uint16_t period_of(double hz, bool whole) {
 // The voices are evened out as the other engines' are: each was sung through
 // ten vowels on notes across its range and scaled so that its median peak is
 // 0.5 (truvoice_sing_test --levels).
-const double kGains[kVoiceCount] = {1.68, 1.45, 1.29, 1.15, 2.39, 0.84, 1.44, 1.29, 2.23, 1.94, 0.83};
+const double kGains[kVoiceCount] = {1.68, 1.45, 1.29, 1.15, 2.39, 0.84, 1.44, 1.29, 2.23, 1.94, 0.83,
+                                    1.46, 1.53, 4.00, 2.96, 2.20, 1.30};
 //: The voices whose creak or breath is heard, and so are sung on exact periods
 //: with nothing done to the sound after: Grandpa Amos, Melvin and Alex, whose
 //: jitter Centigram set at 5, 2 and 2 (OpenTV's docs/VOICES.md, "Creakiness"),
 //: and Frank, who has none but breathes. Retuned, Amos's periodicity went from
 //: his own 0.82 to 0.96 and Frank's from 0.87 to 0.93; on exact periods they
-//: stay at 0.80 and 0.86 (truvoice_sing_test --creak). The others' jitter, 1
+//: stay at 0.80 and 0.86 (truvoice_sing_test --creak). Harry and Wendy are part
+//: noise: hers went from 0.41 to 0.70 retuned and his from 0.91 to 0.94, and on
+//: exact periods they stay at 0.41 and 0.89. The others' jitter, 1
 //: or none, acts only above about 190 Hz, and the pattern of periods a sample
 //: apart that exact periods are made of has nothing to hide in: Peter went
 //: from 1.00 to 0.97 with it, and retuned stays at 1.00.
-const bool kCreaks[kVoiceCount] = {false, false, false, false, false, true, true, true, false, false, true};
+const bool kCreaks[kVoiceCount] = {false, false, false, false, false, true,  true,  true, false,
+                                   false, true,  false, true,  false, false, false, true};
 //: which way every voice is sung, for the engine's test to compare: -1 as
 //: kCreaks says, 0 exact periods and no retune, 1 whole periods retuned
 int g_retune = -1;
-//: as the engine names them, in its own order; Frank is OpenTV's own
+//: as the engine names them, in its own order; from Frank on they are OpenTV's
+//: own, TextAssist's voices made with this engine (its docs/VOICES.md)
 const char *const kVoiceNames[kVoiceCount] = {"Peter", "Sidney", "Eager Eddie", "Deep Douglas", "Biff", "Grandpa Amos",
-                                              "Melvin", "Alex", "Wanda", "Julia", "Frank"};
+                                              "Melvin", "Alex", "Wanda", "Julia", "Frank", "Kit",
+                                              "Harry", "Johnny", "Rita", "Timmy", "Wendy"};
 
 // VocalWriter's fifty-seven phonemes as TruVoice's codes, which are the Prose
 // 2000's (prose.cpp): its r-coloured vowels, YU, syllabic l and n and dark l
