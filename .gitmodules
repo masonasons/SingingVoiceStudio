@@ -26,3 +26,7 @@
 	path = third_party/opentv
 	url = https://github.com/RetroBunn/OpenTV.git
 	branch = main
+[submodule "third_party/TGSpeechBox"]
+	path = third_party/TGSpeechBox
+	url = https://github.com/tgeczy/TGSpeechBox
+	branch = v-310

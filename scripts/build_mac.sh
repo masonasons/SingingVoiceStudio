@@ -35,6 +35,7 @@
 #                 the .sdf files beside them, from a Windows machine)
 #   SSI-263       nothing: its phoneme ROM is compiled in
 #   SharpVox      nothing: it is compiled in and has no data
+#   TGSpeechBox   nothing: its US English is compiled in
 #   BeSTspeech    nothing: its tables are compiled in
 #   Prose 2000    nothing: its ROM's data is compiled in
 #
@@ -193,6 +194,7 @@ put_if third_party/ssi263-speech/LICENSE "$RES/licenses/SSI-263.txt"
 put_if third_party/ssi263-speech/third_party/casso/LICENSE "$RES/licenses/SSI-263 Casso.txt"
 put_if third_party/ms-sam-mike-mary-decomp/LICENSE "$RES/licenses/Microsoft Sam reconstruction.txt"
 put_if third_party/SharpVoxTTS/LICENSE "$RES/licenses/SharpVox.txt"
+put_if third_party/TGSpeechBox/LICENSE "$RES/licenses/TGSpeechBox.txt"
 put_if third_party/openbst/LICENSE "$RES/licenses/openbst (BeSTspeech).txt"
 put_if engine/README.md "$RES/licenses/VocalWriterC README.md"
 cat > "$RES/DATA-NOTICE.txt" <<'EOF'
@@ -209,7 +211,7 @@ say "checking the engines from the new bundle"
 # only the bundle itself counts: not the source tree the program was built from
 STATUS=$(SVS_ONLY_BESIDE=1 "$APP/Contents/MacOS/svs" --version 2>&1)
 echo "$STATUS" | sed 's/^/   /'
-echo "$STATUS" | grep -E '^(VocalWriter|DECtalk|SSI-263|Microsoft|SharpVox|BeSTspeech|Prose 2000|GM Soundbank): ' | grep -v 'voices ready' | while read -r line; do
+echo "$STATUS" | grep -E '^(VocalWriter|DECtalk|SSI-263|Microsoft|SharpVox|TGSpeechBox|BeSTspeech|Prose 2000|GM Soundbank): ' | grep -v 'voices ready' | while read -r line; do
     warn "engine not ready: $line"
 done
 TMP=$(mktemp -d)
@@ -222,7 +224,7 @@ EOF
 # (on a machine that has none) leaves Fred out with SVS_CHECK_VOICES.
 OLDIFS=$IFS
 IFS='|'
-for voice in ${SVS_CHECK_VOICES:-Robert|DECtalk Betty|SSI-263 Standard|Microsoft Sam|SharpVox Paul|BeSTspeech 1|Prose 2000 1|MacinTalk Fred}; do
+for voice in ${SVS_CHECK_VOICES:-Robert|DECtalk Betty|SSI-263 Standard|Microsoft Sam|SharpVox Paul|TGSpeechBox Adam|BeSTspeech 1|Prose 2000 1|MacinTalk Fred}; do
     IFS=$OLDIFS
     if SVS_ONLY_BESIDE=1 "$APP/Contents/MacOS/svs" "$TMP/check.vws" -o "$TMP/check.wav" --voice "$voice" > "$TMP/render.log" 2>&1 \
        && [ "$(stat -f %z "$TMP/check.wav")" -gt 40000 ]; then
@@ -309,7 +311,8 @@ if [ "$DMG" = 1 ]; then
     cat > "$STAGE/Read Me.txt" <<EOF
 Singing Voice Studio for macOS ($ARCH, macOS $MIN or later)
 
-Drag Singing Voice Studio to Applications and open it. It sings with
+Drag Singing Voice Studio to Applications and open it.
+It sings with TGSpeechBox (7 voices),
 VocalWriter 2.0 (87 voices), DECtalk (10), the SSI-263 (4), Microsoft
 Sam, Mike and Mary (33, with the SAPI 4 voice modes), SharpVox (11),
 BeSTspeech (6) and the Prose 2000 (3). Every engine's data is

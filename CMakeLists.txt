@@ -67,7 +67,7 @@ endif()
 # itself, so a Mac goes without it. TruVoice is not built on a Mac yet:
 # OpenTV lays its tables out (tools/gen_data.py) for the object files of
 # Windows' toolchain.
-set(SVS_DEFAULT_ENGINES "dectalk;ssi263;microsoft;macintalk;sharpvox;bestspeech;prose")
+set(SVS_DEFAULT_ENGINES "dectalk;ssi263;microsoft;macintalk;sharpvox;bestspeech;prose;tgspeechbox")
 if(NOT APPLE)
   list(APPEND SVS_DEFAULT_ENGINES eloquence truvoice)
 endif()
@@ -79,7 +79,9 @@ if(SVS_ENGINES STREQUAL "dectalk;ssi263;microsoft" OR SVS_ENGINES STREQUAL "dect
    OR SVS_ENGINES STREQUAL "dectalk;ssi263;microsoft;macintalk;sharpvox"
    OR SVS_ENGINES STREQUAL "dectalk;ssi263;microsoft;macintalk;sharpvox;bestspeech"
    OR SVS_ENGINES STREQUAL "dectalk;ssi263;microsoft;macintalk;sharpvox;bestspeech;eloquence"
-   OR SVS_ENGINES STREQUAL "dectalk;ssi263;microsoft;macintalk;sharpvox;bestspeech;prose;eloquence")
+   OR SVS_ENGINES STREQUAL "dectalk;ssi263;microsoft;macintalk;sharpvox;bestspeech;prose"
+   OR SVS_ENGINES STREQUAL "dectalk;ssi263;microsoft;macintalk;sharpvox;bestspeech;prose;eloquence"
+   OR SVS_ENGINES STREQUAL "dectalk;ssi263;microsoft;macintalk;sharpvox;bestspeech;prose;eloquence;truvoice")
   set(SVS_ENGINES "${SVS_DEFAULT_ENGINES}" CACHE STRING "the engines to build in" FORCE)
 endif()
 set(SVS_ENGINE_LIBS)
