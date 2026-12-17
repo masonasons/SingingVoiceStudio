@@ -93,9 +93,10 @@ std::unique_ptr<Family> make_prose_family() {
 #ifndef SVS_HAVE_TRUVOICE
 std::unique_ptr<Family> make_truvoice_family() {
     const char *names[] = {"Peter", "Sidney", "Eager Eddie", "Deep Douglas", "Biff", "Grandpa Amos",
-                           "Melvin", "Alex", "Wanda", "Julia", "Frank"};
+                           "Melvin", "Alex", "Wanda", "Julia", "Frank", "Kit",
+                           "Harry", "Johnny", "Rita", "Timmy", "Wendy"};
     std::vector<VoiceEntry> v;
-    for (int i = 0; i < 11; ++i) v.push_back({kTruVoiceBase + i, std::string("TruVoice ") + names[i]});
+    for (int i = 0; i < 17; ++i) v.push_back({kTruVoiceBase + i, std::string("TruVoice ") + names[i]});
     return std::make_unique<Absent>("TruVoice", v);
 }
 #endif
