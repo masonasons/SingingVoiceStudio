@@ -10,6 +10,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace svs {
@@ -18,6 +19,14 @@ class Player {
 public:
     Player();
     ~Player();
+    //: The sound devices there are to play through, by name.
+    static std::vector<std::string> devices();
+    //: Play through the device of this name from the next sound on, or the
+    //: system's own if it is empty. What is playing stops.
+    void use(const std::string &device);
+    //: Whether the device named was not there when the last sound was played,
+    //: which the system's own played instead. It is looked for again each time.
+    bool missing() const;
     //: Start these samples from the beginning: interleaved when `channels`
     //: is 2, 44.1 kHz. True if they are playing. The samples are shared, not
     //: copied, so starting a long song is instant.

@@ -191,8 +191,8 @@ private:
 
 //: One tick of the metronome mixed in, accented at each bar line `meter`
 //: puts; `start` is the beat the audio begins on, `lead` seconds into it, so
-//: the ticks stay on the song's beats.
+//: the ticks stay on the song's beats. `level` is how loud they are, 1 as ever.
 void with_metronome(std::vector<float> &y, int channels, const Clock &clock, const Meter &meter,
-                    double start, double lead = 0);
+                    double start, double lead = 0, double level = 1);
 
 }  // namespace svs

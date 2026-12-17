@@ -148,6 +148,9 @@ void enable_labelled(wxWindow *ctrl, bool on);
 //: is typed replaces it; not on a click, which places the caret. A spin
 //: control given a caption (labelled) is one already.
 void select_on_focus(wxWindow *field);
+//: Has `fn` called as the keyboard leaves a field, while what was typed is
+//: still in it.
+void on_leaving(wxWindow *field, std::function<void()> fn);
 //: A caption above a control that fills the window, such as a list.
 ReportList *caption(wxWindow *parent, wxSizer *sizer, const wxString &label, ReportList *ctrl,
                     int proportion = 1);

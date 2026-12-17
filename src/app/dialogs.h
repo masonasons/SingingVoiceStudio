@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <wx/wx.h>
+#include <wx/notebook.h>
 #include <wx/spinctrl.h>
 
 #include "app/widgets.h"
@@ -270,19 +271,54 @@ private:
     std::vector<wxSizer *> groups_;
 };
 
-//: How a MIDI file comes in: whether the import closes the short rests
-//: between notes, and up to how long, and what the sung tracks keep of
-//: their velocities, volume changes and held vowels.
-class ImportSettingsDialog : public wxDialog {
+//: Application preferences: how the program works, whatever the song, in four
+//: tabs. What belongs to a song is in its own settings (SongSettingsDialog),
+//: and the SoundFonts, a list to look after, in SoundbankDialog.
+class PreferencesDialog : public wxDialog {
 public:
-    ImportSettingsDialog(wxWindow *parent, const Settings &settings);
-    //: the import settings as the dialog leaves them, into `settings`
+    enum Tab { kGeneral, kPlayback, kVoices, kImporting, kTabs };
+    //: Opened on `tab`, the keyboard on the tabs, or if `into` on the first
+    //: setting of that one.
+    PreferencesDialog(wxWindow *parent, const Studio *studio, const Settings &settings, int tab, bool into);
+    //: the one it was left on
+    int tab() const { return book_->GetSelection(); }
+    //: the settings as the dialog leaves them, into `settings`
     void apply(Settings &settings) const;
 
 private:
-    wxCheckBox *on_, *words_, *velocities_, *volumes_, *held_;
+    wxPanel *add_tab(const wxString &title, wxBoxSizer *sizer);
+    void add_general(const Settings &settings);
+    void add_playback(const Settings &settings);
+    void add_voices(const Settings &settings);
+    void add_importing(const Settings &settings);
+    void fill_voices(int select);
+    void on_tab_key(wxKeyEvent &evt);
+    void on_browse(wxCommandEvent &);
+    void on_ok(wxCommandEvent &evt);
+    std::string folder() const;
+
+    const Studio *studio_;
+    wxNotebook *book_;
+    wxWindow *first_[kTabs] = {};       // each tab's first setting
+    wxCheckBox *check_updates_, *auto_preview_;
+    //: the voices to start with, the one it opened on, and those of the engine
+    //: chosen, in order
+    std::vector<VoiceListing> voices_;
+    int was_voice_ = 0;
+    std::vector<std::string> engine_names_;
+    std::vector<int> ids_;
+    wxChoice *engine_, *voice_;
+    wxSpinCtrl *volume_step_, *pan_step_;
+    wxCheckBox *follow_, *keep_metronome_;
+    std::vector<std::string> devices_;
+    wxChoice *device_;
+    wxSpinCtrl *metronome_;
+    wxCheckBox *own_path_, *unfinished_, *octaves_;
+    wxTextCtrl *panthera_;
+    std::string was_folder_;
+    wxCheckBox *close_rests_, *close_words_, *velocities_, *volumes_, *held_;
     wxTextCtrl *beats_;
-    double was_;
+    double was_beats_;
 };
 
 //: Which of a MIDI file's parts are imported, each ticked or unticked with
@@ -337,18 +373,6 @@ public:
 
 private:
     ReportList *list_;
-};
-
-//: Where Panthera is, for the MacinTalk voices: a folder typed in or browsed
-//: to, or nothing, to look where Panthera's NVDA add-on puts it.
-class PantheraDialog : public wxDialog {
-public:
-    PantheraDialog(wxWindow *parent, const std::string &folder);
-    std::string folder() const;
-
-private:
-    void on_browse(wxCommandEvent &);
-    wxTextCtrl *path_;
 };
 
 //: The Soundbank manager: the SoundFonts loaded, each of which plays as an

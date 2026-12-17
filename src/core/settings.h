@@ -23,6 +23,9 @@ struct SoundFontFile {
     bool operator==(const SoundFontFile &o) const { return path == o.path && slot == o.slot; }
 };
 
+//: the most a key moves a track's volume and pan, and the metronome's range
+constexpr int kMaxVolumeStep = 50, kMaxPanStep = 100, kMinMetronome = 10, kMaxMetronome = 300;
+
 struct Settings {
     //: preview a note as it is nudged, so pitch and length can be heard
     bool auto_preview = false;
@@ -65,6 +68,19 @@ struct Settings {
     //: path of one of `soundfonts`, or empty for the GM Soundbank. A
     //: VocalWriter song's instruments are always the GM Soundbank's.
     std::string default_soundbank;
+    //: the voice a new song or track starts with, by number and by name, which
+    //: wins if the two disagree, as it does in a song; 0, VocalWriter's first,
+    //: leaves a new track as it always was
+    int start_voice = 0;
+    std::string start_voice_name;
+    //: how far the keys move a track's volume, in per cent, and its pan
+    int volume_step = 1, pan_step = 1;
+    //: the sound device to play through, by name; empty for the system's own
+    std::string sound_device;
+    //: how loud the metronome ticks, in per cent of its usual
+    int metronome_volume = 100;
+    //: the metronome is on or off at the start as it was left, and which
+    bool keep_metronome = false, metronome_on = false;
     //: the window as it was left: maximized or not, and the size it has when
     //: it is not, in pixels at 100 per cent; 0 until it has been resized
     bool window_maximized = false;

@@ -10,6 +10,7 @@
 
 #include "app/studio.h"
 #include "audio/decode.h"
+#include "audio/player.h"
 #include "core/paths.h"
 #include "core/phonology.h"
 #include "voices/registry.h"
@@ -78,15 +79,14 @@ wxSpinCtrl *spin(wxWindow *parent, int lo, int hi, int value, int width) {
                                    hi, value);
     Typed *typed = new Typed;
     s->SetClientObject(typed);   // the control owns it
-    // before wx's own handler puts it into range
-    s->Bind(wxEVT_KILL_FOCUS, [s, typed](wxFocusEvent &e) {
+    // before it is put into range, by wx's own handler or by GTK
+    on_leaving(s, [s, typed] {
         typed->text = s->GetTextValue();
         typed->leaving = true;
         s->CallAfter([s, typed] {
             typed->shown = s->GetTextValue();
             typed->leaving = false;
         });
-        e.Skip();
     });
     // cleared by typing or the arrows, not by the box put into range as it is left
     s->Bind(wxEVT_TEXT, [typed](wxCommandEvent &e) {
@@ -1370,95 +1370,295 @@ bool check_end(wxDialog *d, wxTextCtrl *field) {
 }
 }  // namespace
 
-// -- PantheraDialog --------------------------------------------------------------
+// -- PreferencesDialog -------------------------------------------------------------------
 
-// -- ImportSettingsDialog ----------------------------------------------------------------
+namespace {
 
-ImportSettingsDialog::ImportSettingsDialog(wxWindow *parent, const Settings &settings)
-    : wxDialog(parent, wxID_ANY, "Import settings"), was_(settings.close_rests_beats) {
-    wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
-    on_ = new wxCheckBox(this, wxID_ANY, "&Close short rests when importing MIDI");
-    on_->SetValue(settings.close_rests);
-    on_->SetToolTip("A MIDI file often leaves a little gap between two notes. With this on, a rest between two "
-                    "notes no longer than the length below is taken out and the note before it held on, so the "
-                    "line is sung legato. A VocalWriter song is made for VocalWriter already and keeps its "
-                    "rests.");
-    outer->Add(on_, 0, wxALL, 6);
-    beats_ = new wxTextCtrl(this, wxID_ANY, W(fmt_g(settings.close_rests_beats)), wxDefaultPosition, wxSize(80, -1));
-    labelled(this, outer, "Longest rest to close", beats_, 0, "in beats; 0.25 is a sixteenth note");
-    enable_labelled(beats_, settings.close_rests);
-    on_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &) { enable_labelled(beats_, on_->GetValue()); });
-    // whatever the length, and with the box above ticked or not
-    words_ = new wxCheckBox(this, wxID_ANY, "Always close a rest in the &middle of a word");
-    words_->SetValue(settings.close_word_rests);
-    words_->SetToolTip("A rest between two syllables of one word, as \"al-\" and \"right\" with a gap between "
-                       "them, is taken out however long it is, the syllable before it held on.");
-    outer->Add(words_, 0, wxALL, 6);
-    // each of these has its own key in the main window as well
-    velocities_ = new wxCheckBox(this, wxID_ANY, K("Remove note &velocities from sung tracks (Ctrl+Shift+E)"));
-    velocities_->SetValue(settings.remove_note_velocities);
-    velocities_->SetToolTip("The sung parts of a MIDI file keep the track's velocity alone.");
-    outer->Add(velocities_, 0, wxALL, 6);
-    volumes_ = new wxCheckBox(this, wxID_ANY, K("Remove v&olume changes from sung tracks (Ctrl+Shift+L)"));
-    volumes_->SetValue(settings.remove_volume_changes);
-    volumes_->SetToolTip("The sung parts of a MIDI file keep the track's volume alone, without the swells on "
-                         "their notes.");
-    outer->Add(volumes_, 0, wxALL, 6);
-    held_ = new wxCheckBox(this, wxID_ANY,
-                           K("Sing a vowel &held over several notes on its first sound, on import and in Add word "
-                             "(Ctrl+Shift+D)"));
-    held_->SetValue(settings.plain_held_vowels);
-    held_->SetToolTip("The vowel's whole sound on the last note alone: \"day\" over three notes is d EH, EH, EY "
-                      "rather than d EY, EY, EY; YU on the first alone, \"few\" as f YU, UW, UW.");
-    outer->Add(held_, 0, wxALL, 6);
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
-    Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
-        if (!beats_->IsEnabled() || check_range(this, beats_, "Longest rest to close", 0.01, HUGE_VAL, false)) e.Skip();
-    }, wxID_OK);
-    SetSizerAndFit(outer);
-    on_->SetFocus();
+//: A box to tick on a tab, `about` read after it.
+wxCheckBox *tick(wxWindow *page, const wxString &label, bool on, const wxString &about) {
+    wxCheckBox *box = new wxCheckBox(page, wxID_ANY, label);
+    box->SetValue(on);
+    box->SetToolTip(about);
+    page->GetSizer()->Add(box, 0, wxALL, 6);
+    return box;
 }
 
-void ImportSettingsDialog::apply(Settings &settings) const {
+}  // namespace
+
+PreferencesDialog::PreferencesDialog(wxWindow *parent, const Studio *studio, const Settings &settings, int tab,
+                                     bool into)
+    : wxDialog(parent, wxID_ANY, "Application preferences"), studio_(studio) {
+    wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
+    book_ = new wxNotebook(this, wxID_ANY);
+    add_general(settings);
+    add_playback(settings);
+    add_voices(settings);
+    add_importing(settings);
+    outer->Add(book_, 1, wxEXPAND | wxALL, 8);
+    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
+    Bind(wxEVT_BUTTON, &PreferencesDialog::on_ok, this, wxID_OK);
+    SetSizerAndFit(outer);
+    tab = std::max(0, std::min(tab, int(kTabs) - 1));
+    book_->ChangeSelection(size_t(tab));
+    first_[kGeneral] = check_updates_;
+    first_[kPlayback] = follow_;
+    first_[kVoices] = own_path_;
+    first_[kImporting] = close_rests_;
+    Bind(wxEVT_CHAR_HOOK, &PreferencesDialog::on_tab_key, this);
+    if (into) first_[tab]->SetFocus();
+    else book_->SetFocus();
+}
+
+//: Ctrl+Tab and Ctrl+Page Down go to the next tab, with Shift and with Page Up
+//: to the one before, from anywhere in the window: GTK takes the first out of
+//: the tabs altogether, and the second only from inside them. The keyboard
+//: stays on the tabs if it was there, and otherwise goes to the first setting.
+void PreferencesDialog::on_tab_key(wxKeyEvent &evt) {
+    int code = evt.GetKeyCode();
+    bool tabbed = code == WXK_TAB;
+    bool on = (tabbed && !evt.ShiftDown()) || code == WXK_PAGEDOWN;
+    bool back = (tabbed && evt.ShiftDown()) || code == WXK_PAGEUP;
+    if (!evt.RawControlDown() || evt.AltDown() || !(on || back)) {
+        evt.Skip();
+        return;
+    }
+    bool on_tabs = wxWindow::FindFocus() == book_;
+    int to = (tab() + (on ? 1 : kTabs - 1)) % kTabs;
+    book_->ChangeSelection(size_t(to));
+    if (!on_tabs) first_[to]->SetFocus();
+}
+
+wxPanel *PreferencesDialog::add_tab(const wxString &title, wxBoxSizer *sizer) {
+    wxPanel *page = new wxPanel(book_);
+    page->SetSizer(sizer);
+    book_->AddPage(page, title);
+    return page;
+}
+
+void PreferencesDialog::add_general(const Settings &settings) {
+    wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
+    wxPanel *page = add_tab("General", outer);
+    check_updates_ = tick(page, "Check for &updates at startup", settings.check_updates,
+                          "Ask GitHub for a newer Singing Voice Studio whenever the program starts, and offer it if "
+                          "there is one");
+    auto_preview_ = tick(page, K("&Preview notes as they change (Ctrl+Shift+P)"), settings.auto_preview,
+                         "Hear a note whenever its pitch or length is nudged");
+
+    // the engine, then its voices, as Track settings has them; the one in
+    // use is there even if it cannot sing here
+    int current = settings.start_voice;
+    for (const VoiceListing &v : studio_->voice_list())
+        if (current && v.name == settings.start_voice_name) current = v.id;
+    was_voice_ = current;
+    voices_ = offered(studio_->voice_list(), current, settings.show_unfinished_voices);
+    // An engine that is not here at all lists no voices, VocalWriter without
+    // its files among them: the one set is shown all the same, or the box
+    // would open on another, and OK would choose it for someone who never did.
+    bool listed = false;
+    for (const VoiceListing &v : voices_) listed = listed || v.id == current;
+    if (!listed) {
+        std::string name = current && !settings.start_voice_name.empty() ? settings.start_voice_name : "Robert";
+        voices_.insert(voices_.begin(), {current, name, current ? name : "VocalWriter", studio_->voice_list().empty()});
+    }
+    wxArrayString names;
+    int engine = 0;
+    for (const VoiceListing &v : voices_) {
+        if (std::find(engine_names_.begin(), engine_names_.end(), v.family) == engine_names_.end()) {
+            engine_names_.push_back(v.family);
+            names.Add(W(v.available ? v.family : v.family + " (not installed)"));
+        }
+        if (v.id == current) engine = int(engine_names_.size()) - 1;
+    }
+    wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
+    engine_ = new wxChoice(page, wxID_ANY, wxDefaultPosition, wxSize(170, -1), names);
+    engine_->SetSelection(engine);
+    labelled(page, row, "Starting engine", engine_);
+    voice_ = new wxChoice(page, wxID_ANY, wxDefaultPosition, wxSize(200, -1));
+    labelled(page, row, "Starting voice", voice_, 0, "what a new song or track sings with");
+    outer->Add(row, 0, wxEXPAND);
+    fill_voices(current);
+    engine_->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) { fill_voices(-1); });
+
+    volume_step_ = spin(page, 1, kMaxVolumeStep, settings.volume_step, 80);
+    labelled(page, outer, "Volume step", volume_step_, 0, K("per cent, for Ctrl+Shift+Up and Down on a track"));
+    pan_step_ = spin(page, 1, kMaxPanStep, settings.pan_step, 80);
+    labelled(page, outer, "Pan step", pan_step_, 0, K("for Ctrl+Shift+Right and Left on a track"));
+}
+
+void PreferencesDialog::add_playback(const Settings &settings) {
+    wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
+    wxPanel *page = add_tab("Playback", outer);
+    follow_ = tick(page, K("&Notes follow playback (Ctrl+Shift+F)"), settings.follow_playback,
+                   "While the song plays, every track's cursor moves to the note being sung, and stays there when it "
+                   "stops");
+    devices_ = Player::devices();
+    wxArrayString names;
+    names.Add("The system's own");
+    int at = 0;
+    for (size_t i = 0; i < devices_.size(); ++i) {
+        names.Add(W(devices_[i]));
+        if (devices_[i] == settings.sound_device) at = int(i) + 1;
+    }
+    // one unplugged for now is still the one chosen
+    if (!settings.sound_device.empty() && !at) {
+        devices_.push_back(settings.sound_device);
+        names.Add(W(settings.sound_device + " (not connected)"));
+        at = int(devices_.size());
+    }
+    device_ = new wxChoice(page, wxID_ANY, wxDefaultPosition, wxSize(340, -1), names);
+    device_->SetSelection(at);
+    labelled(page, outer, "Sound device", device_, 0, "what the program plays through");
+    metronome_ = spin(page, kMinMetronome, kMaxMetronome, settings.metronome_volume, 80);
+    labelled(page, outer, "Metronome volume", metronome_, 0, "per cent; 100 is its usual");
+    keep_metronome_ = tick(page, "&Keep the metronome on or off as it was left", settings.keep_metronome,
+                           K("Otherwise it is off whenever the program starts, until Ctrl+M"));
+}
+
+void PreferencesDialog::add_voices(const Settings &settings) {
+    wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
+    wxPanel *page = add_tab("Voices", outer);
+    own_path_ = tick(page, K("Sing VocalWriter's voices through its own &sequencer (Ctrl+Shift+V)"),
+                     settings.vocalwriter_own_path,
+                     "Sample for sample as VocalWriter 2.0 sang them; otherwise phrase by phrase, as the other engines "
+                     "sing");
+    unfinished_ = tick(page, K("Show &unfinished VocalWriter voices (Ctrl+Shift+U)"), settings.show_unfinished_voices,
+                       "Offer Miles, Ellen1, Kae1, Sonny1, Ed1 and Cellos, which VocalWriter never finished, in the "
+                       "track settings and controllers too");
+    octaves_ = tick(page,
+                    K("Compensate for the different &octave of certain instruments when using GM Soundbank during "
+                      "playback and export (Ctrl+Shift+O)"),
+                    settings.octave_instruments,
+                    "The GM Soundbank plays programs 29 - 32, 34, 36, 37, 53, 80, 86, 96, 100 and 101 an octave up, "
+                    "and 98 and 102 an octave down; the notes stay as they are, and SoundFonts play them as written");
+    was_folder_ = settings.panthera_folder;
+    panthera_ = new wxTextCtrl(page, wxID_ANY, W(was_folder_), wxDefaultPosition, wxSize(340, -1));
+    labelled(page, outer, "Panthera folder", panthera_, 1, "for the MacinTalk voices");
+    wxButton *browse = new wxButton(page, wxID_ANY, "&Browse...");
+    browse->Bind(wxEVT_BUTTON, &PreferencesDialog::on_browse, this);
+    outer->Add(browse, 0, wxALL, 6);
+    wxStaticText *about = new wxStaticText(
+        page, wxID_ANY,
+        "The MacinTalk voices are Apple's, run by Panthera. Leave the folder empty to find them where Panthera's NVDA "
+        "add-on puts them. Otherwise name NVDA's configuration folder, or a folder holding panthera_host.exe and the "
+        "tiger, leopard, snowleopard and lion folders.");
+    about->Wrap(480);
+    outer->Add(about, 0, wxALL, 8);
+}
+
+void PreferencesDialog::add_importing(const Settings &settings) {
+    wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
+    wxPanel *page = add_tab("Importing", outer);
+    close_rests_ = tick(page, "&Close short rests when importing MIDI", settings.close_rests,
+                        "A MIDI file often leaves a little gap between two notes. With this on, a rest between two "
+                        "notes no longer than the length below is taken out and the note before it held on, so the "
+                        "line is sung legato. A VocalWriter song is made for VocalWriter already and keeps its rests.");
+    was_beats_ = settings.close_rests_beats;
+    beats_ = new wxTextCtrl(page, wxID_ANY, W(fmt_g(was_beats_)), wxDefaultPosition, wxSize(80, -1));
+    labelled(page, outer, "Longest rest to close", beats_, 0, "in beats; 0.25 is a sixteenth note");
+    enable_labelled(beats_, settings.close_rests);
+    close_rests_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &) { enable_labelled(beats_, close_rests_->GetValue()); });
+    // whatever the length, and with the box above ticked or not
+    close_words_ = tick(page, "Always close a rest in the &middle of a word", settings.close_word_rests,
+                        "A rest between two syllables of one word, as \"al-\" and \"right\" with a gap between them, is "
+                        "taken out however long it is, the syllable before it held on.");
+    velocities_ = tick(page, K("Remove note &velocities from sung tracks (Ctrl+Shift+E)"),
+                       settings.remove_note_velocities,
+                       "The sung parts of a MIDI file keep the track's velocity alone.");
+    volumes_ = tick(page, K("Remove v&olume changes from sung tracks (Ctrl+Shift+L)"), settings.remove_volume_changes,
+                    "The sung parts of a MIDI file keep the track's volume alone, without the swells on their notes.");
+    held_ = tick(page,
+                 K("Sing a vowel &held over several notes on its first sound, on import and in Add word "
+                   "(Ctrl+Shift+D)"),
+                 settings.plain_held_vowels,
+                 "The vowel's whole sound on the last note alone: \"day\" over three notes is d EH, EH, EY rather than "
+                 "d EY, EY, EY; YU on the first alone, \"few\" as f YU, UW, UW.");
+}
+
+//: The voice box for the engine chosen, with `select` chosen in it if it is
+//: one of its voices, or its first.
+void PreferencesDialog::fill_voices(int select) {
+    voice_->Clear();
+    ids_.clear();
+    const std::string &engine = engine_names_[size_t(std::max(0, engine_->GetSelection()))];
+    int at = 0;
+    for (const VoiceListing &v : voices_) {
+        if (v.family != engine) continue;
+        if (v.id == select) at = int(ids_.size());
+        ids_.push_back(v.id);
+        voice_->Append(W(short_voice_name(v.name, v.family)));
+    }
+    voice_->SetSelection(at);
+}
+
+void PreferencesDialog::on_browse(wxCommandEvent &) {
+    wxDirDialog pick(this, "Panthera folder", panthera_->GetValue(), wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
+    if (pick.ShowModal() == wxID_OK) panthera_->SetValue(pick.GetPath());
+    panthera_->SetFocus();
+}
+
+std::string PreferencesDialog::folder() const {
+    wxString t = panthera_->GetValue();
+    t.Trim(true).Trim(false);
+    return U(t);
+}
+
+//: What was typed is checked on every tab, and one that will not do is gone
+//: back to, its own tab in front.
+void PreferencesDialog::on_ok(wxCommandEvent &evt) {
+    auto back_to = [this](int tab, wxWindow *field) {
+        book_->ChangeSelection(size_t(tab));
+        field->SetFocus();
+    };
+    const std::pair<int, wxSpinCtrl *> spins[] = {
+        {kGeneral, volume_step_}, {kGeneral, pan_step_}, {kPlayback, metronome_}};
+    for (const auto &s : spins)
+        if (!check_spin(this, s.second)) {
+            back_to(s.first, s.second);
+            s.second->SetSelection(-1, -1);
+            return;
+        }
+    std::string named = folder();
+    if (!named.empty() && named != was_folder_ && !dir_exists(named)) {
+        wxMessageBox(W("There is no folder called " + named + "."), GetTitle(), wxOK | wxICON_ERROR, this);
+        back_to(kVoices, panthera_);
+        panthera_->SelectAll();
+        return;
+    }
+    if (close_rests_->GetValue() && !check_range(this, beats_, "Longest rest to close", 0.01, HUGE_VAL, false)) {
+        back_to(kImporting, beats_);
+        beats_->SelectAll();
+        return;
+    }
+    evt.Skip();
+}
+
+void PreferencesDialog::apply(Settings &settings) const {
+    settings.check_updates = check_updates_->GetValue();
+    settings.auto_preview = auto_preview_->GetValue();
+    // one not changed stays as it was, its name too, whether it is here or not
+    int voice = ids_.empty() ? was_voice_ : ids_[size_t(std::max(0, voice_->GetSelection()))];
+    if (voice != was_voice_) {
+        settings.start_voice = voice;
+        settings.start_voice_name = saved_voice_name(voice, studio_->voice_list()).value_or("");
+    }
+    settings.volume_step = volume_step_->GetValue();
+    settings.pan_step = pan_step_->GetValue();
+    settings.follow_playback = follow_->GetValue();
+    int at = device_->GetSelection();
+    settings.sound_device = at > 0 ? devices_[size_t(at - 1)] : std::string();
+    settings.metronome_volume = metronome_->GetValue();
+    settings.keep_metronome = keep_metronome_->GetValue();
+    settings.vocalwriter_own_path = own_path_->GetValue();
+    settings.show_unfinished_voices = unfinished_->GetValue();
+    settings.octave_instruments = octaves_->GetValue();
+    settings.panthera_folder = folder();
     double v = 0;
-    settings.close_rests = on_->GetValue();
-    settings.close_rests_beats = read_number(beats_->GetValue(), &v) && v > 0 ? v : was_;
-    settings.close_word_rests = words_->GetValue();
+    settings.close_rests = close_rests_->GetValue();
+    settings.close_rests_beats = read_number(beats_->GetValue(), &v) && v > 0 ? v : was_beats_;
+    settings.close_word_rests = close_words_->GetValue();
     settings.remove_note_velocities = velocities_->GetValue();
     settings.remove_volume_changes = volumes_->GetValue();
     settings.plain_held_vowels = held_->GetValue();
-}
-
-PantheraDialog::PantheraDialog(wxWindow *parent, const std::string &folder)
-    : wxDialog(parent, wxID_ANY, "Panthera folder") {
-    wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
-    wxStaticText *about = new wxStaticText(
-        this, wxID_ANY,
-        "The MacinTalk voices are Apple's, run by Panthera. Leave this empty to find them where "
-        "Panthera's NVDA add-on puts them. Otherwise name NVDA's configuration folder, or a folder "
-        "holding panthera_host.exe and the tiger, leopard, snowleopard and lion folders.");
-    about->Wrap(420);
-    outer->Add(about, 0, wxALL, 8);
-    path_ = new wxTextCtrl(this, wxID_ANY, W(folder), wxDefaultPosition, wxSize(420, -1));
-    labelled(this, outer, "&Folder", path_, 1);
-    wxButton *browse = new wxButton(this, wxID_ANY, "&Browse...");
-    browse->Bind(wxEVT_BUTTON, &PantheraDialog::on_browse, this);
-    outer->Add(browse, 0, wxALL, 6);
-    outer->Add(buttons(this), 0, wxEXPAND | wxALL, 8);
-    SetSizerAndFit(outer);
-    path_->SetFocus();
-}
-
-void PantheraDialog::on_browse(wxCommandEvent &) {
-    wxDirDialog pick(this, "Panthera folder", path_->GetValue(), wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
-    if (pick.ShowModal() == wxID_OK) path_->SetValue(pick.GetPath());
-    path_->SetFocus();
-}
-
-std::string PantheraDialog::folder() const {
-    wxString t = path_->GetValue();
-    t.Trim(true).Trim(false);
-    return U(t);
 }
 
 SoundbankDialog::SoundbankDialog(wxWindow *parent, const std::vector<SoundFontFile> &fonts,

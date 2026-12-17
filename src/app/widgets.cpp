@@ -414,6 +414,26 @@ void select_on_focus(wxWindow *field) {
     });
 }
 
+// GTK puts a number typed in a spin control into its range as it is left, and
+// wx says it was left only after that. GTK's own word comes before.
+void on_leaving(wxWindow *field, std::function<void()> fn) {
+#ifdef __WXGTK__
+    g_signal_connect_data(field->GetHandle(), "focus-out-event",
+                          G_CALLBACK(+[](GtkWidget *, GdkEventFocus *, std::function<void()> *leaving) -> gboolean {
+                              (*leaving)();
+                              return FALSE;
+                          }),
+                          new std::function<void()>(std::move(fn)),
+                          +[](gpointer leaving, GClosure *) { delete static_cast<std::function<void()> *>(leaving); },
+                          GConnectFlags(0));
+#else
+    field->Bind(wxEVT_KILL_FOCUS, [fn](wxFocusEvent &e) {
+        fn();
+        e.Skip();
+    });
+#endif
+}
+
 void enable_labelled(wxWindow *ctrl, bool on) {
     ctrl->Enable(on);
     if (wxStaticText *text = wxDynamicCast(ctrl->GetPrevSibling(), wxStaticText)) text->Enable(on);

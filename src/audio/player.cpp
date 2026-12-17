@@ -1,5 +1,6 @@
 #include "audio/player.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <mutex>
@@ -17,6 +18,13 @@ namespace svs {
 struct Player::Impl {
     ma_device device;
     bool opened = false;
+    //: the device asked for by name, empty for the system's own, and whether
+    //: it was not there; one by name is opened in a context of its own, which
+    //: the names are listed from
+    std::string wanted;
+    bool absent = false;
+    ma_context context;
+    bool listing = false;
     std::mutex mu;
     std::shared_ptr<const std::vector<float>> samples;
     int channels = 1;
@@ -52,19 +60,84 @@ struct Player::Impl {
         c.sampleRate = kSampleRate;
         c.dataCallback = callback;
         c.pUserData = this;
-        opened = ma_device_init(nullptr, &c, &device) == MA_SUCCESS;
+        absent = false;
+        if (!wanted.empty()) {
+            if (!listing) listing = ma_context_init(nullptr, 0, nullptr, &context) == MA_SUCCESS;
+            ma_device_id id;
+            if (listing && find(&context, wanted, &id)) {
+                c.playback.pDeviceID = &id;
+                opened = ma_device_init(&context, &c, &device) == MA_SUCCESS;
+                c.playback.pDeviceID = nullptr;
+            }
+            absent = !opened;
+        }
+        if (!opened) opened = ma_device_init(nullptr, &c, &device) == MA_SUCCESS;
         return opened;
+    }
+
+    void close() {
+        if (opened) ma_device_uninit(&device);
+        opened = false;
+    }
+
+    //: what each playback device is, told to `each` until it says to stop
+    template <class Each>
+    static void list(ma_context *ctx, Each each) {
+        ma_device_info *info = nullptr;
+        ma_uint32 count = 0;
+        // miniaudio's stand-in for a machine with no sound is not a choice
+        if (ctx->backend == ma_backend_null) return;
+        if (ma_context_get_devices(ctx, &info, &count, nullptr, nullptr) != MA_SUCCESS) return;
+        for (ma_uint32 i = 0; i < count; ++i)
+            if (!each(info[i])) return;
+    }
+
+    static bool find(ma_context *ctx, const std::string &name, ma_device_id *id) {
+        bool found = false;
+        list(ctx, [&](const ma_device_info &d) {
+            found = name == d.name;
+            if (found) *id = d.id;
+            return !found;
+        });
+        return found;
     }
 };
 
 Player::Player() : impl_(new Impl) {}
 
 Player::~Player() {
-    if (impl_->opened) ma_device_uninit(&impl_->device);
+    impl_->close();
+    if (impl_->listing) ma_context_uninit(&impl_->context);
 }
 
+std::vector<std::string> Player::devices() {
+    std::vector<std::string> out;
+    ma_context context;
+    if (ma_context_init(nullptr, 0, nullptr, &context) != MA_SUCCESS) return out;
+    Impl::list(&context, [&out](const ma_device_info &d) {
+        // two of one name are one choice: the first is what it finds
+        if (*d.name && std::find(out.begin(), out.end(), d.name) == out.end()) out.push_back(d.name);
+        return true;
+    });
+    ma_context_uninit(&context);
+    return out;
+}
+
+void Player::use(const std::string &device) {
+    if (device == impl_->wanted) return;
+    stop();
+    impl_->close();
+    impl_->wanted = device;
+    impl_->absent = false;
+}
+
+bool Player::missing() const { return impl_->absent; }
+
 bool Player::play(std::shared_ptr<const std::vector<float>> samples, int channels) {
-    if (!samples || samples->empty() || !impl_->open()) return false;
+    if (!samples || samples->empty()) return false;
+    // one that was not there may have been plugged in since
+    if (impl_->opened && impl_->absent && !ma_device_is_started(&impl_->device)) impl_->close();
+    if (!impl_->open()) return false;
     {
         std::lock_guard<std::mutex> lock(impl_->mu);
         impl_->samples = std::move(samples);
@@ -73,7 +146,11 @@ bool Player::play(std::shared_ptr<const std::vector<float>> samples, int channel
         impl_->done = false;
     }
     if (ma_device_is_started(&impl_->device)) return true;
-    return ma_device_start(&impl_->device) == MA_SUCCESS;
+    if (ma_device_start(&impl_->device) == MA_SUCCESS) return true;
+    if (impl_->wanted.empty()) return false;
+    // the one chosen has been unplugged since it was opened
+    impl_->close();
+    return impl_->open() && ma_device_start(&impl_->device) == MA_SUCCESS;
 }
 
 bool Player::swap(std::shared_ptr<const std::vector<float>> samples, int channels) {
