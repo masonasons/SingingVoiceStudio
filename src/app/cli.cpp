@@ -425,7 +425,7 @@ int run_cli(const CliArgs &args) {
         Clock clock = song.clock();
         Meter meter = song.meter();
         say(std::to_string(song.tracks.size()) + " track" + s_if(song.tracks.size()) + ", " + std::to_string(n) +
-            " notes, " + fmt_g(std::nearbyint(clock.bpm)) + " bpm" +
+            " notes, " + fmt_g(clean_bpm(clock.bpm)) + " bpm" +
             (clock.changes.empty() ? std::string()
                                    : " and " + std::to_string(clock.changes.size()) + " tempo change" +
                                          s_if(clock.changes.size())) +
@@ -437,7 +437,7 @@ int run_cli(const CliArgs &args) {
     }
     // a steady tempo: the song's own changes go too
     if (args.has_tempo) {
-        song.bpm = std::max(kMinBpm, std::min(kMaxBpm, args.tempo));
+        song.bpm = clean_bpm(args.tempo);
         steady_tempo(song);
     }
     if (args.has_consonants) song.consonants = std::max(10.0, std::min(100.0, args.consonants)) / 100.0;

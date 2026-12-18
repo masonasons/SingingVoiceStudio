@@ -704,15 +704,15 @@ void Studio::on_song_settings(wxCommandEvent &) {
         if (dlg.ShowModal() != wxID_OK) return;
         Song was = song_;
         dlg.apply(song_);
-        song_.bpm = std::max(kMinBpm, std::min(kMaxBpm, song_.bpm));
+        song_.bpm = clean_bpm(song_.bpm);
         bool changed = song_.bpm != was.bpm || song_.sig != was.sig || song_.consonants != was.consonants ||
                        song_.voice != was.voice || song_.reverb != was.reverb ||
                        song_.anticipate != was.anticipate || song_.end != was.end;
         if (changed) touch();
         // which bar a note falls in is read off the signature
         if (song_.sig != was.sig) sync(selection());
-        say(W(printf_s("%d beats per minute, %s, %s beats to the bar, consonant length %d%%",
-                       int(song_.bpm), format_sig(song_.sig).c_str(), fmt_g(bar_beats(song_.sig)).c_str(),
+        say(W(printf_s("%s beats per minute, %s, %s beats to the bar, consonant length %d%%",
+                       fmt_g(song_.bpm).c_str(), format_sig(song_.sig).c_str(), fmt_g(bar_beats(song_.sig)).c_str(),
                        consonant_pct())));
         if (song_.voice != was.voice) say("voice controls set for every part that has not been given its own");
         if (song_.reverb != was.reverb)
@@ -3147,7 +3147,7 @@ void Studio::take(const Song &song, const std::string &path) {
         t.name = "Voice 1";
         song_.tracks.push_back(t);
     }
-    song_.bpm = double(std::max(long(kMinBpm), std::min(long(kMaxBpm), std::lrint(song.bpm))));
+    song_.bpm = clean_bpm(song.bpm);
     song_.sig = parse_sig(format_sig(song.sig));
     song_.consonants = std::max(10L, std::min(100L, std::lrint(song.consonants * 100))) / 100.0;
     song_.voice = clean_voice(song.voice);
@@ -3541,7 +3541,7 @@ void Studio::take_midi(const std::string &path, bool append) {
             drop_playback();
             // its tempo and time signature in place of the song's
             drop_tempo_map(song_);
-            song_.bpm = double(std::max(long(kMinBpm), std::min(long(kMaxBpm), std::lrint(got.bpm))));
+            song_.bpm = clean_bpm(got.bpm);
             song_.sig = parse_sig(format_sig(got.sig));
             first = song_.tracks.size();
             song_.tracks.insert(song_.tracks.end(), tracks.begin(), tracks.end());
