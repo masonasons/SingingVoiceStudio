@@ -40,6 +40,9 @@ constexpr int kPlainVelocity = 64;
 constexpr int kMaxVolume = 200;
 //: the slowest and fastest tempo, beats a minute; VocalWriter's were 10 and 250
 constexpr double kMinBpm = 5, kMaxBpm = 500;
+//: a tempo as the song keeps it: put into that range, to a hundredth of a beat
+//: a minute, as Song settings shows it
+double clean_bpm(double bpm);
 constexpr double kDefaultBeats = 0.5;
 //: semitones below which a bend point is not worth keeping
 constexpr double kBendEpsilon = 0.01;
