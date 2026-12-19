@@ -251,8 +251,8 @@ class ControllerDialog : public wxDialog {
 public:
     //: `voice_before`: the voice the track sings with up to the controller
     ControllerDialog(wxWindow *parent, Studio *studio, const Note &controller, int voice_before, bool adding);
-    //: the controller as the fields have it: the one change chosen, or
-    //: nothing if its field was left blank
+    //: the controller with the change chosen as its field has it, or without
+    //: it if the field was left blank
     Note result() const;
 
 private:

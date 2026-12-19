@@ -2159,15 +2159,25 @@ void ControllerDialog::fill_voices(int select) {
 }
 
 Note ControllerDialog::result() const {
-    // one change to a controller: the kind chosen, and nothing else
+    // a change it has already is edited and the others kept, as a MIDI file's
+    // tempo and time signature at one beat; a new one takes their place
     Note n = note_;
-    n.tempo = 0;
-    n.sig.reset();
-    n.voice_id.reset();
-    n.voice_name.reset();
-    n.pan.reset();
-    n.controls.clear();
     int k = kind_->GetSelection();
+    const char *key = k >= 4 && size_t(k - 4) < controls_.size() ? controls_[size_t(k - 4)].first->key : "";
+    bool had = k == 0   ? bool(n.voice_id)
+               : k == 1 ? n.tempo > 0
+               : k == 2 ? bool(n.sig)
+               : k == 3 ? bool(n.pan)
+                        : n.controls.count(key) > 0;
+    if (!had) n = Note::tempo_change(0);
+    if (k == 0) {
+        n.voice_id.reset();
+        n.voice_name.reset();
+    }
+    if (k == 1) n.tempo = 0;
+    if (k == 2) n.sig.reset();
+    if (k == 3) n.pan.reset();
+    n.controls.erase(key);
     if (k == 0) {
         int i = voice_->GetSelection();
         if (i >= 0 && i < int(ids_.size())) {
