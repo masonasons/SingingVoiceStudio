@@ -66,6 +66,22 @@ bool check_range(wxDialog *d, wxTextCtrl *field, const wxString &name, double lo
     return false;
 }
 
+//: Has Up and Down move the whole number in `field` by one, from `lo` to
+//: `hi`, as in a spin control; a blank one starts from `from`.
+void step_with_arrows(wxTextCtrl *field, int lo, int hi, int from) {
+    field->Bind(wxEVT_KEY_DOWN, [=](wxKeyEvent &e) {
+        int by = e.GetKeyCode() == WXK_UP ? 1 : e.GetKeyCode() == WXK_DOWN ? -1 : 0;
+        if (!by || e.HasAnyModifiers()) {
+            e.Skip();
+            return;
+        }
+        double v = from;
+        if (!field->IsEmpty() && !read_number(field->GetValue(), &v)) return;
+        field->SetValue(wxString::Format("%d", int(std::max(double(lo), std::min(double(hi), std::nearbyint(v) + by)))));
+        field->SelectAll();
+    });
+}
+
 //: What was typed in a spin control, for check_spin: wx puts the value into
 //: range as the box is left, so a number out of range would be moved
 //: quietly before OK could see it.
@@ -2159,15 +2175,25 @@ void ControllerDialog::fill_voices(int select) {
 }
 
 Note ControllerDialog::result() const {
-    // one change to a controller: the kind chosen, and nothing else
+    // a change it has already is edited and the others kept, as a MIDI file's
+    // tempo and time signature at one beat; a new one takes their place
     Note n = note_;
-    n.tempo = 0;
-    n.sig.reset();
-    n.voice_id.reset();
-    n.voice_name.reset();
-    n.pan.reset();
-    n.controls.clear();
     int k = kind_->GetSelection();
+    const char *key = k >= 4 && size_t(k - 4) < controls_.size() ? controls_[size_t(k - 4)].first->key : "";
+    bool had = k == 0   ? bool(n.voice_id)
+               : k == 1 ? n.tempo > 0
+               : k == 2 ? bool(n.sig)
+               : k == 3 ? bool(n.pan)
+                        : n.controls.count(key) > 0;
+    if (!had) n = Note::tempo_change(0);
+    if (k == 0) {
+        n.voice_id.reset();
+        n.voice_name.reset();
+    }
+    if (k == 1) n.tempo = 0;
+    if (k == 2) n.sig.reset();
+    if (k == 3) n.pan.reset();
+    n.controls.erase(key);
     if (k == 0) {
         int i = voice_->GetSelection();
         if (i >= 0 && i < int(ids_.size())) {
@@ -2237,7 +2263,7 @@ std::vector<int> MidiChannelsDialog::channels() const {
 
 TrackDialog::TrackDialog(wxWindow *parent, Studio *studio, const Track &track)
     : wxDialog(parent, wxID_ANY, "Track settings"), studio_(studio) {
-    for (const auto &v : voice_changes(track)) changes_to_vocalwriter_ = changes_to_vocalwriter_ || uses_velocity(v.second);
+    for (const auto &v : voice_changes(track)) changes_to_.push_back(v.second);
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
     name_ = new wxTextCtrl(this, wxID_ANY, W(track.name), wxDefaultPosition, sized(this, kChoiceWidth));
     labelled(this, outer, "Name", name_);
@@ -2320,25 +2346,36 @@ TrackDialog::TrackDialog(wxWindow *parent, Studio *studio, const Track &track)
 
     // The voice controls. Like the consonant length, a part follows the
     // song's until it is given its own: the values shown while the box is
-    // unticked are the song's, so ticking it starts from what you heard.
+    // unticked are the song's, so ticking it starts from what you heard. One
+    // left blank still follows the song's.
     own_voice_ = new wxCheckBox(this, wxID_ANY, "&Voice controls just for this track");
-    own_voice_->SetValue(bool(track.voice));
+    own_voice_->SetValue(!track.voice.empty());
     new_group(this, outer);
     put(outer, own_voice_);
     own = under_tick(this, outer);
-    VoiceStyle values = track.voice ? *track.voice : studio->song_voice();
     size_t n;
     const VoiceControl *c = voice_controls(&n);
     for (size_t i = 0; i < n; ++i) {
-        wxSpinCtrl *s = spin(this, c[i].lo, c[i].hi, values.*(c[i].field));
+        auto it = track.voice.find(c[i].key);
+        wxTextCtrl *s = new wxTextCtrl(this, wxID_ANY, it != track.voice.end() ? W(std::to_string(it->second)) : wxString(),
+                                       wxDefaultPosition, sized(this, kNumberWidth));
         labelled(this, own, c[i].label, s, 0, c[i].hint);
-        enable_labelled(s, bool(track.voice));
+        select_on_focus(s);
+        step_with_arrows(s, c[i].lo, c[i].hi, studio->song_voice().*(c[i].field));
         voice_ctrls_.push_back({&c[i], s});
     }
+    if (!own_voice_->GetValue()) fill_voice_controls();
     own_voice_->Bind(wxEVT_CHECKBOX, &TrackDialog::on_own_voice, this);
     sync_velocity();
 
-    Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) { if (check_spins(this)) e.Skip(); }, wxID_OK);
+    Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
+        if (!check_spins(this)) return;
+        for (const auto &vc : voice_ctrls_)
+            if (vc.second->IsEnabled() &&
+                !check_range(this, vc.second, vc.first->label, vc.first->lo, vc.first->hi, true))
+                return;
+        e.Skip();
+    }, wxID_OK);
     fit_window(this, outer);
     name_->SetFocus();
     // selected, so what is typed replaces the name, as in a field tabbed to
@@ -2367,21 +2404,35 @@ void TrackDialog::fill_voices(int select) {
 }
 
 //: The velocity is VocalWriter's alone, its voices' and its instruments',
-//: so it is greyed for another engine.
+//: so it is greyed for another engine, and so is each voice control the
+//: engine does not take (voice_control_reaches).
 void TrackDialog::sync_velocity() {
     const Engine &e = engines_[size_t(std::max(0, engine_->GetSelection()))];
-    // or one of VocalWriter's the track changes to further on
-    enable_labelled(velocity_, changes_to_vocalwriter_ || (!e.voices.empty() && uses_velocity(e.voices.front().id)));
+    // the engine's voices, and those the track changes to further on
+    auto any_voice = [&](auto takes) {
+        return (!e.voices.empty() && takes(e.voices.front().id)) ||
+               std::any_of(changes_to_.begin(), changes_to_.end(), takes);
+    };
+    enable_labelled(velocity_, any_voice([](int v) { return uses_velocity(v); }));
     // an instrument has no consonants and no voice to set up
     bool sings = e.voices.empty() || !is_instrument(e.voices.front().id);
     own_consonants_->Enable(sings);
     enable_labelled(consonants_, sings && own_consonants_->GetValue());
     own_voice_->Enable(sings);
-    for (auto &vc : voice_ctrls_) enable_labelled(vc.second, sings && own_voice_->GetValue());
+    for (auto &vc : voice_ctrls_)
+        enable_labelled(vc.second, sings && own_voice_->GetValue() &&
+                                       any_voice([&vc](int v) { return voice_control_reaches(*vc.first, v); }));
+}
+
+//: The song's value in each voice control left blank.
+void TrackDialog::fill_voice_controls() {
+    for (auto &vc : voice_ctrls_)
+        if (vc.second->IsEmpty()) vc.second->SetValue(W(std::to_string(studio_->song_voice().*(vc.first->field))));
 }
 
 void TrackDialog::on_own_voice(wxCommandEvent &) {
-    for (auto &vc : voice_ctrls_) enable_labelled(vc.second, own_voice_->GetValue());
+    fill_voice_controls();
+    sync_velocity();
 }
 
 void TrackDialog::on_own_reverb(wxCommandEvent &) {
@@ -2411,13 +2462,12 @@ void TrackDialog::apply(Track &track) const {
     track.velocity = now;
     // None when the part is following the song, which is not the same as
     // holding a copy of what the song says now: a part that follows keeps
-    // following when the song settings change.
-    if (own_voice_->GetValue()) {
-        VoiceStyle v;
-        for (const auto &vc : voice_ctrls_) v.*(vc.first->field) = vc.second->GetValue();
-        track.voice = clean_voice(v);
-    } else {
-        track.voice.reset();
+    // following when the song settings change, and so does a control left blank.
+    track.voice.clear();
+    for (const auto &vc : voice_ctrls_) {
+        double v;
+        if (!own_voice_->GetValue() || !read_number(vc.second->GetValue(), &v)) continue;
+        track.voice[vc.first->key] = std::max(vc.first->lo, std::min(vc.first->hi, int(std::lrint(v))));
     }
     if (own_consonants_->GetValue()) track.consonants = consonants_->GetValue() / 100.0;
     else track.consonants.reset();

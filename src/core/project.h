@@ -146,8 +146,8 @@ struct Track {
     bool mute = false;
     bool solo = false;
     std::vector<Note> notes;
-    //: the part's own voice controls, or none to follow the song's
-    std::optional<VoiceStyle> voice;
+    //: the part's own voice controls; the others follow the song's
+    OwnControls voice;
     std::optional<Reverb> reverb;
     std::optional<double> consonants;
     //: A backing track: the sound file it plays under the voices, at its

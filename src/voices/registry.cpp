@@ -94,6 +94,7 @@ std::unique_ptr<Singer> Registry::singer(int voice_id, std::string *err) {
         if (err) *err = "there is no voice " + std::to_string(voice_id);
         return nullptr;
     }
+    std::lock_guard<std::mutex> lock(making_);
     std::string why;
     if (!f->available(&why)) {
         if (err) *err = why;

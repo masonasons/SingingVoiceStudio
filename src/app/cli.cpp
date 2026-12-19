@@ -468,7 +468,7 @@ int run_cli(const CliArgs &args) {
             for (Note n : t.notes) {
                 n.voice_id.reset();
                 n.voice_name.reset();
-                if (!n.controller || n.tempo > 0 || n.sig || !n.controls.empty()) kept.push_back(n);
+                if (!n.controller || n.tempo > 0 || n.sig || n.pan || !n.controls.empty()) kept.push_back(n);
             }
             t.notes = kept;
         }

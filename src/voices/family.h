@@ -153,6 +153,10 @@ public:
     //: Whether it plays rather than sings, as the GM Soundbank does: chords
     //: and all, and always the whole part.
     virtual bool plays() const { return false; }
+    //: Whether its singers can sing on several threads at once, beside each
+    //: other and any other engine (Mixer::Ahead). A phrase must then sound
+    //: the same whatever was sung before it.
+    virtual bool sings_at_once() const { return false; }
 };
 
 std::unique_ptr<Family> make_vocalwriter_family();

@@ -1557,7 +1557,7 @@ void Studio::on_track_edit(wxCommandEvent &) {
         if (i == current_) relabel(list_, W("Notes in " + t.name));
         reannounce(tracks_list_, i);
         say(W(t.name + ", " + voice_name(track_voice_of(t)) + ", volume " + std::to_string(t.volume) + "%, " +
-              pan_text(t.pan) + ", " + (t.voice ? "its own voice controls" : "the song's voice controls")));
+              pan_text(t.pan) + ", " + (t.voice.empty() ? "the song's voice controls" : "voice controls of its own")));
         // a voice that cannot sing here is worth saying at once, not at Play --
         // from what the engines said at the start, not by asking one now
         for (const VoiceListing &v : voices_)
@@ -2122,8 +2122,12 @@ void Studio::on_cut(wxCommandEvent &) {
             say("select a note first");
             return;
         }
-        wxCommandEvent e;
-        on_copy(e);
+        std::vector<Note> picked;
+        for (int i : rows) picked.push_back(notes()[size_t(i)]);
+        if (!to_clipboard(notes_to_clipboard(picked))) {
+            say("the clipboard is busy, try again");
+            return;
+        }
         for (auto it = rows.rbegin(); it != rows.rend(); ++it) notes().erase(notes().begin() + *it);
         touch();
         sync(std::min(rows[0], int(notes().size()) - 1));
@@ -2744,14 +2748,15 @@ void Studio::stop_audio() {
     following_ = false;
 }
 
-//: Another song came in: what plays stops, and one on its way is not played.
+//: Another song came in, or Stop was pressed: what plays stops, and what is
+//: still rendering is not played.
 void Studio::drop_playback() {
     stop_audio();
     if (rendering_) discard_render_ = true;
 }
 
 void Studio::on_stop(wxCommandEvent &) {
-    stop_audio();
+    drop_playback();
     say("stopped");
 }
 
@@ -2901,7 +2906,7 @@ void Studio::on_export_tracks(wxCommandEvent &) {
         return;
     }
     bool any = false;
-    for (const Track &t : song_.tracks) any = any || !t.notes.empty();
+    for (const Track &t : song_.tracks) any = any || (sings(t) && !t.is_backing());
     if (!any) {
         say("nothing to export: no track has any notes in it");
         return;
@@ -2928,7 +2933,7 @@ void Studio::on_export_tracks(wxCommandEvent &) {
         save_settings(settings_);
     }
     std::string folder = U(dlg.GetPath());
-    std::string base = path_.empty() ? "song" : base_name(strip_extension(path_));
+    std::string base = song_name();
     auto jobs = std::make_shared<std::vector<std::pair<Track, std::string>>>();
     for (const auto &j : export_jobs(song_.tracks, folder, base, kExportExtensions[kind]))
         jobs->push_back({*j.first, j.second});
@@ -3140,6 +3145,7 @@ bool Studio::may_discard(const wxString &what) {
 //: Replace the song with what was loaded or imported.
 void Studio::take(const Song &song, const std::string &path) {
     drop_playback();
+    ++song_count_;
     song_ = song;
     resolve_voice_names(song_, voices_);
     if (song_.tracks.empty()) {
@@ -3165,10 +3171,12 @@ void Studio::on_new(wxCommandEvent &) {
     if (!may_discard("Start a new song")) return;
     to_tracks();
     drop_playback();
+    ++song_count_;
     Track t;
     t.name = "Voice 1";
     t.program = track().program;
     start_on_voice(t);
+    song_ = fresh_song();
     song_.tracks = {t};
     path_.clear();
     import_name_.clear();
@@ -3608,10 +3616,12 @@ void Studio::take_midi(const std::string &path, bool append) {
         std::sort(words.begin(), words.end());
         say(W("looking up " + plural(words.size(), "word")));
         std::vector<ImportedPart> parts_copy = got.parts;
+        int song = song_count_;
         lookup(
             words,
-            [this, parts_copy, pending](std::map<std::string, std::vector<std::string>> found) {
-                imported_words(parts_copy, found, pending);
+            [this, parts_copy, pending, song](std::map<std::string, std::vector<std::string>> found) {
+                // another song may have come in while the engines were busy
+                if (song == song_count_) imported_words(parts_copy, found, pending);
             },
             true);
     }

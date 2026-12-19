@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <thread>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -14,6 +16,7 @@
 #include "audio/encode.h"
 #include "core/paths.h"
 #include "core/phonology.h"
+#include "voices/controls.h"
 #include "voices/registry.h"
 #include "voices/vocalwriter.h"
 
@@ -259,15 +262,15 @@ void lay(std::vector<float> &out, int och, long at, const std::vector<float> &ys
     if (out.size() < need) out.resize(need, 0.0f);
     float *o = out.data() + size_t(at) * size_t(och);
     const float *y = ys.data() + skip * size_t(ych);
-    for (size_t k = 0; k < len; ++k) {
-        if (och == ych) {
-            for (int c = 0; c < och; ++c) o[k * size_t(och) + size_t(c)] += y[k * size_t(ych) + size_t(c)];
-        } else if (och == 2) {
+    if (och == ych) {
+        for (size_t k = 0; k < len * size_t(och); ++k) o[k] += y[k];
+    } else if (och == 2) {
+        for (size_t k = 0; k < len; ++k) {
             o[2 * k] += y[k];
             o[2 * k + 1] += y[k];
-        } else {
-            o[k] += 0.5f * (y[2 * k] + y[2 * k + 1]);
         }
+    } else {
+        for (size_t k = 0; k < len; ++k) o[k] += 0.5f * (y[2 * k] + y[2 * k + 1]);
     }
 }
 
@@ -496,8 +499,8 @@ RenderRequest make_request(const Song &song, const std::vector<const Track *> &p
         p.volume = t->volume / 100.0;
         p.pan = t->pan / 100.0;
         p.velocity = t->velocity;
-        // a part with no voice controls of its own is sung with the song's
-        p.voice = t->voice ? *t->voice : song.voice;
+        // a voice control the part has not set itself is the song's
+        p.voice = voice_with(song.voice, t->voice);
         p.reverb = t->reverb;
         p.consonants = t->consonants;
         for (const Note &n : t->notes)
@@ -692,6 +695,92 @@ struct Watching {
     ~Watching() { sing_watch() = nullptr; }
 };
 
+//: The phrases of a song that engines able to sing several at once
+//: (Family::sings_at_once) have still to sing, shared out among as many
+//: threads as the processor has cores but one, which is left to the window
+//: and whatever reads it out; of two cores both are used. The mixing thread
+//: is one of them, whenever it would otherwise wait for a phrase.
+struct Mixer::Ahead {
+    struct Job {
+        int voice;
+        Phrase phrase;
+        Sung sung;
+        bool done = false, no_singer = false;
+    };
+    bool filling = true;
+    std::map<std::string, Job> jobs;
+
+    ~Ahead() {
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            next = order.size();
+        }
+        for (std::thread &t : threads) t.join();
+    }
+
+    void want(const std::string &key, int voice, const Phrase &phrase) {
+        auto added = jobs.insert({key, Job{voice, phrase, {}}});
+        if (added.second) order.push_back(&added.first->second);
+    }
+
+    void start() {
+        filling = false;
+        size_t cores = std::max(1u, std::thread::hardware_concurrency());
+        size_t others = std::max(std::min<size_t>(2, cores), cores - 1) - 1;
+        for (size_t i = 0; i < std::min(others, order.size()); ++i)
+            threads.emplace_back([this] {
+                Singers singers;
+                while (sing_next(singers)) {}
+            });
+    }
+
+    //: A phrase wanted here, sung; null if it is not here or had no singer.
+    Sung *take(const std::string &key) {
+        auto it = jobs.find(key);
+        if (it == jobs.end()) return nullptr;
+        Job &job = it->second;
+        auto done = [&] { return job.done; };
+        while (true) {
+            {
+                std::unique_lock<std::mutex> lock(mu);
+                if (next >= order.size()) sung.wait(lock, done);
+                if (job.done) return job.no_singer ? nullptr : &job.sung;
+            }
+            sing_next(own);
+        }
+    }
+
+private:
+    using Singers = std::map<int, std::unique_ptr<Singer>>;
+
+    //: The next phrase no thread has begun; false if there is none.
+    bool sing_next(Singers &singers) {
+        Job *job;
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            if (next >= order.size()) return false;
+            job = order[next++];
+        }
+        std::unique_ptr<Singer> &singer = singers[job->voice];
+        if (!singer) singer = Registry::get().singer(job->voice, nullptr);
+        if (singer) job->sung = singer->sing(job->phrase);
+        job->no_singer = !singer;
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            job->done = true;
+        }
+        sung.notify_all();
+        return true;
+    }
+
+    std::mutex mu;
+    std::condition_variable sung;
+    std::vector<Job *> order;
+    size_t next = 0;
+    Singers own;
+    std::vector<std::thread> threads;
+};
+
 // The renders used to be WAV files in a cache folder, which nothing emptied;
 // they are kept in memory now, so whatever an older copy of the program left
 // in the temporary folder is cleared away the first time this one starts.
@@ -744,7 +833,8 @@ void Mixer::trim() {
 
 std::vector<float> Mixer::track(const PartRequest &t, const Clock &clock, double end, double consonants,
                                 double start, bool early, bool whole, bool *stopped_short, std::string *error,
-                                int *channels) {
+                                int *channels, Ahead *ahead) {
+    const bool filling = ahead && ahead->filling;
     if (t.consonants) consonants = *t.consonants;
     // the bends and the wheel on the clock: a tempo change moves them too
     std::vector<Pt> bends;
@@ -796,7 +886,8 @@ std::vector<float> Mixer::track(const PartRequest &t, const Clock &clock, double
     *channels = ch;
     // the time before the cursor its notes may sing in (kPreRoll)
     const long pre = whole ? 0 : round_half_even(kPreRoll * kSampleRate);
-    std::vector<float> out((size_t(round_half_even(length * kSampleRate)) + size_t(pre)) * size_t(ch), 0.0f);
+    std::vector<float> out;
+    if (!filling) out.assign((size_t(round_half_even(length * kSampleRate)) + size_t(pre)) * size_t(ch), 0.0f);
     if (watch_) watch_->length = length;
 
     // VocalWriter's sequencer places the consonants before the beats itself,
@@ -807,6 +898,7 @@ std::vector<float> Mixer::track(const PartRequest &t, const Clock &clock, double
     // so long as every voice it changes to is the same engine's
     for (const auto &c : t.voices) own_time = own_time && Registry::get().family_of(c.second) == family;
     if (own_time && (whole || family->plays())) {
+        if (filling) return out;
         Part part = whole_part(t, clock, consonants);
         part.end = end;
         std::string key = part_key(t.voice_id, part);
@@ -991,6 +1083,10 @@ std::vector<float> Mixer::track(const PartRequest &t, const Clock &clock, double
         double before = 0.0;
         int sung_ch = 1;
         auto kept = phrases_.find(key);
+        if (filling) {
+            if (kept == phrases_.end() && f && f->sings_at_once()) ahead->want(key, voice, phrase);
+            continue;
+        }
         if (kept != phrases_.end()) {
             kept->second.used = ++clock_;
             sung = kept->second.samples;
@@ -998,8 +1094,9 @@ std::vector<float> Mixer::track(const PartRequest &t, const Clock &clock, double
             sung_ch = kept->second.channels;
             if (kept->second.stopped_short) *stopped_short = true;
         } else {
+            Sung *already = ahead ? ahead->take(key) : nullptr;
             std::unique_ptr<Singer> &singer = singers[voice];
-            if (!singer) {
+            if (!already && !singer) {
                 std::string err;
                 singer = Registry::get().singer(voice, &err);
                 if (!singer) {
@@ -1007,7 +1104,7 @@ std::vector<float> Mixer::track(const PartRequest &t, const Clock &clock, double
                     return out;
                 }
             }
-            Sung y = singer->sing(phrase);
+            Sung y = already ? std::move(*already) : singer->sing(phrase);
             if (!y.error.empty()) {
                 // never kept: the next play asks the engine again
                 *error = Registry::get().voice_name(voice) + ": " + y.error;
@@ -1130,21 +1227,37 @@ Mixed Mixer::mix_locked(const RenderRequest &req, bool whole) {
     std::vector<std::vector<float>> ys(req.tracks.size());
     std::vector<int> chans(req.tracks.size(), 1);
     Reverb song_reverb = clean_reverb(req.reverb);
+    auto sing = [&](size_t k, Ahead *ahead, std::string *err) {
+        return track(req.tracks[k], req.clock(), req.end, req.consonants, req.start, req.anticipate, whole, &stopped,
+                     err, &chans[k], ahead);
+    };
+    // the tracks other threads have nothing to do with first, while they sing
+    Ahead ahead;
+    std::vector<size_t> turns, shared;
     for (size_t k = 0; k < req.tracks.size(); ++k) {
-        const PartRequest &t = req.tracks[k];
+        size_t had = ahead.jobs.size();
+        std::string err;
+        sing(k, &ahead, &err);
+        (ahead.jobs.size() > had ? shared : turns).push_back(k);
+    }
+    turns.insert(turns.end(), shared.begin(), shared.end());
+    ahead.start();
+    for (size_t i = 0; i < turns.size(); ++i) {
         std::string err;
         if (watch_) {
             // each track an equal share of the singing, which is most of it
-            watch_->base = 0.8 * double(k) / double(req.tracks.size());
-            watch_->span = 0.8 / double(req.tracks.size());
+            watch_->base = 0.8 * double(i) / double(turns.size());
+            watch_->span = 0.8 / double(turns.size());
         }
-        ys[k] = track(t, req.clock(), req.end, req.consonants, req.start, req.anticipate, whole, &stopped, &err,
-                      &chans[k]);
+        ys[turns[i]] = sing(turns[i], &ahead, &err);
         if (watch_ && watch_->stop) return cancelled();
         if (!err.empty()) {
             res.error = err;
             return res;
         }
+    }
+    for (size_t k = 0; k < req.tracks.size(); ++k) {
+        const PartRequest &t = req.tracks[k];
         Reverb rev = t.reverb ? clean_reverb(*t.reverb) : song_reverb;
         auto g = std::find_if(groups.begin(), groups.end(),
                               [&](const std::pair<Reverb, std::vector<size_t>> &x) { return x.first == rev; });
@@ -1155,6 +1268,11 @@ Mixed Mixer::mix_locked(const RenderRequest &req, bool whole) {
     // the tracks begin the pre-roll before the cursor when playing
     const long pre = whole ? 0 : round_half_even(kPreRoll * kSampleRate);
     for (size_t k = 0; k < ys.size(); ++k) n = std::max(n, ys[k].size() / size_t(chans[k]));
+    // an export runs on to the song's end, whatever sings it
+    if (whole && req.end > 0) {
+        double left = req.clock().seconds(req.end) - req.clock().seconds(req.start);
+        n = std::max(n, size_t(std::max(0L, round_half_even(left * kSampleRate))));
+    }
     bool stereo = false;
     for (const PartRequest &t : req.tracks) stereo = stereo || panned(t);
     for (const auto &g : groups) stereo = stereo || g.first.second > 0;

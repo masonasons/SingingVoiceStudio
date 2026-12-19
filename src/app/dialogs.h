@@ -251,8 +251,8 @@ class ControllerDialog : public wxDialog {
 public:
     //: `voice_before`: the voice the track sings with up to the controller
     ControllerDialog(wxWindow *parent, Studio *studio, const Note &controller, int voice_before, bool adding);
-    //: the controller as the fields have it: the one change chosen, or
-    //: nothing if its field was left blank
+    //: the controller with the change chosen as its field has it, or without
+    //: it if the field was left blank
     Note result() const;
 
 private:
@@ -421,11 +421,13 @@ public:
 private:
     void on_own_voice(wxCommandEvent &);
     void on_own_reverb(wxCommandEvent &);
+    void fill_voice_controls();
 
     Studio *studio_;
     void fill_voices(int select);
     void sync_velocity();
-    bool changes_to_vocalwriter_ = false;
+    //: the voices the track changes to further on
+    std::vector<int> changes_to_;
     struct Engine {
         std::string name;
         bool available;
@@ -441,7 +443,8 @@ private:
     wxChoice *voice_;
     wxSpinCtrl *volume_, *pan_, *velocity_, *consonants_, *room_, *wet_;
     wxCheckBox *own_consonants_, *own_reverb_, *own_voice_;
-    std::vector<std::pair<const VoiceControl *, wxSpinCtrl *>> voice_ctrls_;
+    //: one left blank follows the song's
+    std::vector<std::pair<const VoiceControl *, wxTextCtrl *>> voice_ctrls_;
 };
 
 //: A Tempo track's name: it sings nothing, so it has no voice, volume or pan.

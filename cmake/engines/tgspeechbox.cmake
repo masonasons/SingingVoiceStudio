@@ -18,8 +18,10 @@
 #   nothing: powers of 0 and 1, powers and exponentials of the same number at
 #   every sample, the vibrato of a voice with none, and the limiter's search of
 #   its last 5 ms for their loudest sample, which is the one it had until a
-#   louder comes or it has passed. The sound is the same, in a third less time,
-#   or half for a voice with a vocal tract of another size.
+#   louder comes or it has passed. It also leaves out the noise's resonators
+#   while there is no noise, and a lock on frames only one thread asks for. The
+#   sums left are src/voices/quick_math.h's. The sound is the same, in less than
+#   half the time, and far less than that on Windows.
 #
 # Included by the root CMakeLists.txt and by tests/engines/tgspeechbox; both set
 # SVS_ROOT.
@@ -62,20 +64,84 @@ svs_tgsb_patch("#include \"pack.h\"\n" "#include \"pack.h\"\n#include \"tgsb_pac
 svs_tgsb_patch("fs::exists(" "svs_tgsb_has(")
 svs_tgsb_write(pack.cpp)
 
+svs_tgsb_read(src/frame.cpp)
+svs_tgsb_patch("#include \"frame.h\"\n" "#include \"frame.h\"\n#include \"voices/quick_math.h\"\n")
+svs_tgsb_patch("frameLock.acquire();" "")
+svs_tgsb_patch("frameLock.release();" "")
+svs_tgsb_patch("class FrameManagerImpl: public FrameManager {\n\tprivate:\n"
+               "class FrameManagerImpl: public FrameManager {\n\tprivate:\n
+	// calculateFreqAtFadePosition, with the logarithms of the two frequencies
+	// it was last given
+	struct SvsGlide {
+		double from = 0, to = 0, start = 0, span = 0, still = 0;
+		double at(double f, double t, double ratio) {
+			if(nvsp_isnan(t)) return f;
+			if(f <= 0.0 || t <= 0.0) return f + (t - f) * ratio;
+			if(f != from || t != to) {
+				from = f;
+				to = t;
+				start = log(f);
+				span = log(t) - start;
+				still = svs::quick_exp(start);
+			}
+			return span == 0.0 ? still : svs::quick_exp(start + span * ratio);
+		}
+	} svsGlides[speechPlayer_frame_numParams];
+	// cosineSmooth, with its last four answers: the formants ask the same few
+	double svsAt[4] = {-1, -1, -1, -1}, svsSmooth[4] = {};
+	int svsNext = 0;
+	double svsCosineSmooth(double t) {
+		for(int i = 0; i < 4; ++i) if(svsAt[i] == t) return svsSmooth[i];
+		int i = svsNext++ & 3;
+		svsAt[i] = t;
+		return svsSmooth[i] = 0.5 * (1.0 - svs::quick_cos(M_PI * t));
+	}
+")
+svs_tgsb_patch("= cosineSmooth(" "= svsCosineSmooth(")
+svs_tgsb_patch("calculateFreqAtFadePosition(oldVal, newVal, paramCosine)" "svsGlides[i].at(oldVal, newVal, paramCosine)")
+svs_tgsb_patch("sin(linearRatio * 3.14159265)" "svs::quick_cos(fabs(linearRatio - 0.5) * 3.14159265)")
+svs_tgsb_patch("cos(theta)" "svs::quick_cos(theta)")
+svs_tgsb_patch("sin(theta)" "svs::quick_sin(theta)")
+svs_tgsb_patch("sin(thetaNew)" "svs::quick_sin(thetaNew)")
+svs_tgsb_write(frame.cpp)
+
+svs_tgsb_read(src/dspCommon.h)
+svs_tgsb_patch("double cyclePos=fmod((frequency/sampleRate)+lastCyclePos,1);"
+               "double cyclePos=(frequency/sampleRate)+lastCyclePos;\n        if(!(cyclePos>=0 && cyclePos<1)) cyclePos=fmod(cyclePos,1);")
+svs_tgsb_write(dspCommon.h)
+
+svs_tgsb_read(src/resonator.h)
+svs_tgsb_patch("#include \"dspCommon.h\"\n" "#include \"dspCommon.h\"\n#include \"voices/quick_math.h\"\n")
+svs_tgsb_patch("= tan(" "= svs::quick_tan(")
+svs_tgsb_patch("= exp(-2.0" "= svs::quick_exp(-2.0")
+svs_tgsb_patch("    double resonate(double in, double frequency, double bandwidth, bool allowUpdate=true) {\n"
+               "    double resonate(double in, double frequency, double bandwidth, bool allowUpdate=true) {
+        if(!anti && fabs(in) < 1e-40 && fabs(y1) < 1e-40 && fabs(y2) < 1e-40) {
+            y1 = y2 = 0.0;
+            return 0.0;
+        }
+")
+svs_tgsb_write(resonator.h)
+
 svs_tgsb_read(src/voiceGenerator.h)
-svs_tgsb_patch("        amt = pow(amt, 0.65);\n" "        if (amt != 0.0) amt = pow(amt, 0.65);\n")
+svs_tgsb_patch("        amt = pow(amt, 0.65);\n" "        amt = amt < 1e-30 ? 0.0 : svs::quick_pow(amt, 0.65);\n")
 svs_tgsb_patch("    double onePoleAlphaFromFc(double fcHz) const {\n"
                "    mutable double svsFc = -1.0, svsAlpha = 0.0;\n    double onePoleAlphaFromFc(double fcHz) const {\n        if (fcHz == svsFc) return svsAlpha;\n        svsFc = fcHz;\n")
 svs_tgsb_patch("        return exp(-PITWO * fc / (double)sampleRate);\n"
                "        return svsAlpha = exp(-PITWO * fc / (double)sampleRate);\n")
 svs_tgsb_patch("lfScale = pow(" "lfScale = sharpMul == 1.0 ? 1.0 : pow(")
-svs_tgsb_patch("flowLF = pow(t, openPower) *" "flowLF = (openPower == 2.0 ? t * t : pow(t, openPower)) *")
+svs_tgsb_patch("flowLF = pow(t, openPower) *" "flowLF = (openPower == 2.0 ? t * t : svs::quick_pow(t, openPower)) *")
 svs_tgsb_patch("double vibrato=(sin(vibratoGen.getNext(frame->vibratoSpeed)*PITWO)*0.06*frame->vibratoPitchOffset)+1;"
                "double vibrato=frame->vibratoPitchOffset==0.0 ? 1.0 : (sin(vibratoGen.getNext(frame->vibratoSpeed)*PITWO)*0.06*frame->vibratoPitchOffset)+1;")
-svs_tgsb_patch("            turbulence *= pow(" "            if (turbulence != 0.0) turbulence *= pow(")
+svs_tgsb_patch("            turbulence *= pow(" "            if (turbulence != 0.0) turbulence *= kTurbulenceFlowPower == 1.5 ? flow01 * sqrt(flow01) : pow(")
 svs_tgsb_patch("            const double meanAlpha = 1.0 - exp(-1.0 / (sampleRate * 0.020));\n"
                "            if (svsMeanAlpha == 0.0) svsMeanAlpha = 1.0 - exp(-1.0 / (sampleRate * 0.020));\n            const double meanAlpha = svsMeanAlpha;\n")
 svs_tgsb_patch("    double flowNormMean;\n" "    double flowNormMean;\n    double svsMeanAlpha = 0.0;\n")
+svs_tgsb_patch("#include \"dspCommon.h\"\n" "#include \"dspCommon.h\"\n#include \"voices/quick_math.h\"\n")
+svs_tgsb_patch("flowLF = pow(1.0 - t," "flowLF = svs::quick_pow(1.0 - t,")
+svs_tgsb_patch("svsAlpha = exp(" "svsAlpha = svs::quick_exp(")
+svs_tgsb_patch("(1.0 - cos(" "(1.0 - svs::quick_cos(")
+svs_tgsb_patch("(1.0 + cos(" "(1.0 + svs::quick_cos(")
 svs_tgsb_write(voiceGenerator.h)
 
 svs_tgsb_read(src/formantGenerator.h)
@@ -101,6 +167,7 @@ svs_tgsb_patch("                    double peakAhead = 0.0;
 ")
 svs_tgsb_patch("                    // Soft-knee gain from lookahead peak.\n"
                "                    svsPeak = peakAhead;\n\n                    // Soft-knee gain from lookahead peak.\n")
+svs_tgsb_patch("pow(va, kVoicedFricDuckPower)" "(kVoicedFricDuckPower == 1.0 ? va : pow(va, kVoicedFricDuckPower))")
 svs_tgsb_write(speechWaveGenerator.cpp)
 
 # the pack, as text in the program
@@ -139,7 +206,7 @@ svs_tgsb_write(tgsb_pack.h)
 
 file(GLOB SVS_TGSB_PASSES ${SVS_TGSB_DIR}/src/frontend/passes/*.cpp)
 set(SVS_TGSB_ENGINE_SOURCES
-  ${SVS_TGSB_DIR}/src/frame.cpp
+  ${SVS_TGSB_OUT}/frame.cpp
   ${SVS_TGSB_DIR}/src/frontend/frame_emit.cpp
   ${SVS_TGSB_DIR}/src/frontend/ipa_engine.cpp
   ${SVS_TGSB_DIR}/src/frontend/ipa_normalize.cpp

@@ -36,15 +36,15 @@ bool is_midi_file(const std::string &path) {
 const char *const kDefaultPhoneme = "AA";
 
 const NoteControl kNoteControls[] = {
-    {"volume", "Volume", 0, 127, "0 to 127, a share of the track's volume: 127 is all of it"},
-    {"color", "Colour", 0, 127, "0 to 127, brighter as it rises"},
-    {"noise", "Noise", 0, 127, "0 to 127, the hiss in the voice"},
-    {"breath", "Breath", 0, 127, "0 to 127, air in the tone"},
-    {"vibrato", "Vibrato depth", 0, 127, "0 to 127"},
-    {"vibrato_rate", "Vibrato rate", 0, 127, "0 to 127"},
-    {"portamento", "Portamento", 0, 127, "0 to 127, the glide between notes"},
-    {"chorus", "Chorus", -100, 100, "-100 to 100"},
-    {"detune", "Detune", -8192, 8191, "-8192 to 8191"},
+    {"volume", "Volume", 0, 127, "0 to 127, a share of the track's volume: 127 is all of it, where VocalWriter starts"},
+    {"color", "Colour", 0, 127, "0 to 127, brighter as it rises; VocalWriter starts at 95"},
+    {"noise", "Noise", 0, 127, "0 to 127, the hiss in the voice; VocalWriter starts at 64"},
+    {"breath", "Breath", 0, 127, "0 to 127, air in the tone; VocalWriter starts with the voice's own"},
+    {"vibrato", "Vibrato depth", 0, 127, "0 to 127; VocalWriter starts at 31"},
+    {"vibrato_rate", "Vibrato rate", 0, 127, "0 to 127; VocalWriter starts at 47"},
+    {"portamento", "Portamento", 0, 127, "0 to 127, the glide between notes; VocalWriter starts at 40"},
+    {"chorus", "Chorus", -100, 100, "-100 to 100; VocalWriter starts at 0"},
+    {"detune", "Detune", -8192, 8191, "-8192 to 8191; VocalWriter starts at 0"},
     {"bend_range", "Bend range", 0, 12, "0 to 12, semitones a full bend reaches; VocalWriter starts at 2"},
     {"lead_pitch", "Lead-in pitch", 0, 127,
      "on a rest, the MIDI pitch the next note's first consonants are sung at, when not the next note's"},
@@ -69,6 +69,8 @@ const char *const kClipKey = "vocalwriter-studio-notes";
 const char *const kTrackClipKey = "vocalwriter-studio-tracks";
 //: VocalWriter's own defaults for a reverb that is asked for but not given
 const Reverb kDefaultReverb{40, 24};
+//: how near a bar line counts as on it, in beats
+const double kBarSlack = 5e-4;
 const char *const kBadInNames = "\\/:*?\"<>|";
 
 double round_to(double v, int places) {
@@ -159,8 +161,9 @@ double bar_beats(Sig sig) {
 
 std::pair<int, double> bar_and_beat(double position, Sig sig) {
     double span = bar_beats(sig);
-    int bar = int(std::floor(position / span));
-    double within = position - bar * span;
+    // triplets can add up to a hair less than the bar line they end on
+    int bar = int(std::floor((position + kBarSlack) / span));
+    double within = std::max(0.0, position - bar * span);
     return {bar + 1, within * sig.second / 4.0 + 1};
 }
 
@@ -453,7 +456,8 @@ json note_doc(const Note &n) {
     return d;
 }
 
-json track_doc(const Track &t) {
+//: `song`: the song's voice controls, for those the track follows
+json track_doc(const Track &t, const VoiceStyle &song = VoiceStyle()) {
     json d;
     d["name"] = t.name;
     d["program"] = t.program;
@@ -481,8 +485,18 @@ json track_doc(const Track &t) {
     d["notes"] = notes;
     if (!controllers.empty()) d["controllers"] = controllers;
     // A track with voice controls of its own writes what it has moved, which
-    // may be nothing -- an empty entry still says "its own".
-    if (t.voice) d["voice"] = voice_doc(*t.voice);
+    // may be nothing -- an empty entry still says "its own". `voice_follows`
+    // names those that follow the song's, written as they are now for a
+    // program that does not know it.
+    if (!t.voice.empty()) {
+        d["voice"] = voice_doc(voice_with(song, t.voice));
+        json follows = json::array();
+        size_t n;
+        const VoiceControl *c = voice_controls(&n);
+        for (size_t i = 0; i < n; ++i)
+            if (!t.voice.count(c[i].key)) follows.push_back(c[i].key);
+        if (!follows.empty()) d["voice_follows"] = follows;
+    }
     if (t.reverb) d["reverb"] = {{"room", t.reverb->first}, {"wet", t.reverb->second}};
     if (t.consonants) d["consonants"] = *t.consonants;
     // a backing track's file, which VocalWriter Studio knows nothing of: it
@@ -610,7 +624,15 @@ Track read_track(const json &doc, size_t index) {
                  : "Voice " + std::to_string(index + 1);
     if (const json *v = get("voice_id"); v && !v->is_null()) t.voice_id = as_int(*v, 0);
     if (const json *v = get("voice_name"); v && v->is_string()) t.voice_name = v->get<std::string>();
-    if (const json *v = get("voice")) t.voice = read_voice(*v);
+    if (const json *v = get("voice")) {
+        VoiceStyle own = read_voice(*v);
+        size_t n;
+        const VoiceControl *c = voice_controls(&n);
+        for (size_t i = 0; i < n; ++i) t.voice[c[i].key] = own.*(c[i].field);
+        if (const json *f = get("voice_follows"); f && f->is_array())
+            for (const json &key : *f)
+                if (key.is_string()) t.voice.erase(key.get<std::string>());
+    }
     if (const json *v = get("reverb")) t.reverb = read_reverb(*v);
     if (const json *v = get("consonants"); v && !v->is_null()) {
         double c = as_double(*v, -1);
@@ -655,7 +677,7 @@ json song_doc(const Song &song) {
     doc["time_signature"] = {song.sig.first, song.sig.second};
     doc["consonants"] = double(song.consonants);
     json tracks = json::array();
-    for (const Track &t : song.tracks) tracks.push_back(track_doc(t));
+    for (const Track &t : song.tracks) tracks.push_back(track_doc(t, song.voice));
     doc["tracks"] = tracks;
     json v = voice_doc(song.voice);
     if (!v.empty()) doc["voice"] = v;
