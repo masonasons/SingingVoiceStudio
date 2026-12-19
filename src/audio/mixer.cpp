@@ -262,15 +262,15 @@ void lay(std::vector<float> &out, int och, long at, const std::vector<float> &ys
     if (out.size() < need) out.resize(need, 0.0f);
     float *o = out.data() + size_t(at) * size_t(och);
     const float *y = ys.data() + skip * size_t(ych);
-    for (size_t k = 0; k < len; ++k) {
-        if (och == ych) {
-            for (int c = 0; c < och; ++c) o[k * size_t(och) + size_t(c)] += y[k * size_t(ych) + size_t(c)];
-        } else if (och == 2) {
+    if (och == ych) {
+        for (size_t k = 0; k < len * size_t(och); ++k) o[k] += y[k];
+    } else if (och == 2) {
+        for (size_t k = 0; k < len; ++k) {
             o[2 * k] += y[k];
             o[2 * k + 1] += y[k];
-        } else {
-            o[k] += 0.5f * (y[2 * k] + y[2 * k + 1]);
         }
+    } else {
+        for (size_t k = 0; k < len; ++k) o[k] += 0.5f * (y[2 * k] + y[2 * k + 1]);
     }
 }
 

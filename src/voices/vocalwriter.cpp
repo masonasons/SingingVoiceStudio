@@ -331,7 +331,10 @@ struct Collected {
 //: hears how far it has got, and can stop it (sing_watch).
 int collect(void *user, const int16_t *samples, size_t count) {
     auto *to = static_cast<Collected *>(user);
-    for (size_t i = 0; i < count; ++i) to->samples->push_back(samples[i] / 32767.0f);
+    size_t had = to->samples->size();
+    to->samples->resize(had + count);
+    float *out = to->samples->data() + had;
+    for (size_t i = 0; i < count; ++i) out[i] = samples[i] / 32767.0f;
     if (SingWatch *w = sing_watch())
         return w->sung(double(to->samples->size()) / to->channels / kSampleRate) ? 0 : 1;
     return 0;
@@ -802,6 +805,7 @@ public:
             return out;
         }
         out.channels = sp.p.kind == VWSEQ_VOCAL ? 1 : 2;
+        out.samples.reserve(size_t(sp.p.max_seconds * kSampleRate) * size_t(out.channels));
         Collected to{&out.samples, out.channels};
         int rc = vwseq_sing(s.e, &sp.p, collect, &to);
         if (rc != 0) {
