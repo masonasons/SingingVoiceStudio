@@ -3169,6 +3169,7 @@ void Studio::on_new(wxCommandEvent &) {
     t.name = "Voice 1";
     t.program = track().program;
     start_on_voice(t);
+    song_ = fresh_song();
     song_.tracks = {t};
     path_.clear();
     import_name_.clear();
