@@ -421,6 +421,7 @@ public:
 private:
     void on_own_voice(wxCommandEvent &);
     void on_own_reverb(wxCommandEvent &);
+    void fill_voice_controls();
 
     Studio *studio_;
     void fill_voices(int select);
@@ -442,7 +443,8 @@ private:
     wxChoice *voice_;
     wxSpinCtrl *volume_, *pan_, *velocity_, *consonants_, *room_, *wet_;
     wxCheckBox *own_consonants_, *own_reverb_, *own_voice_;
-    std::vector<std::pair<const VoiceControl *, wxSpinCtrl *>> voice_ctrls_;
+    //: one left blank follows the song's
+    std::vector<std::pair<const VoiceControl *, wxTextCtrl *>> voice_ctrls_;
 };
 
 //: A Tempo track's name: it sings nothing, so it has no voice, volume or pan.

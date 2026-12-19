@@ -14,6 +14,7 @@
 #include "audio/encode.h"
 #include "core/paths.h"
 #include "core/phonology.h"
+#include "voices/controls.h"
 #include "voices/registry.h"
 #include "voices/vocalwriter.h"
 
@@ -496,8 +497,8 @@ RenderRequest make_request(const Song &song, const std::vector<const Track *> &p
         p.volume = t->volume / 100.0;
         p.pan = t->pan / 100.0;
         p.velocity = t->velocity;
-        // a part with no voice controls of its own is sung with the song's
-        p.voice = t->voice ? *t->voice : song.voice;
+        // a voice control the part has not set itself is the song's
+        p.voice = voice_with(song.voice, t->voice);
         p.reverb = t->reverb;
         p.consonants = t->consonants;
         for (const Note &n : t->notes)

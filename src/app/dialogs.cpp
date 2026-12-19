@@ -66,6 +66,22 @@ bool check_range(wxDialog *d, wxTextCtrl *field, const wxString &name, double lo
     return false;
 }
 
+//: Has Up and Down move the whole number in `field` by one, from `lo` to
+//: `hi`, as in a spin control; a blank one starts from `from`.
+void step_with_arrows(wxTextCtrl *field, int lo, int hi, int from) {
+    field->Bind(wxEVT_KEY_DOWN, [=](wxKeyEvent &e) {
+        int by = e.GetKeyCode() == WXK_UP ? 1 : e.GetKeyCode() == WXK_DOWN ? -1 : 0;
+        if (!by || e.HasAnyModifiers()) {
+            e.Skip();
+            return;
+        }
+        double v = from;
+        if (!field->IsEmpty() && !read_number(field->GetValue(), &v)) return;
+        field->SetValue(wxString::Format("%d", int(std::max(double(lo), std::min(double(hi), std::nearbyint(v) + by)))));
+        field->SelectAll();
+    });
+}
+
 //: What was typed in a spin control, for check_spin: wx puts the value into
 //: range as the box is left, so a number out of range would be moved
 //: quietly before OK could see it.
@@ -2330,25 +2346,36 @@ TrackDialog::TrackDialog(wxWindow *parent, Studio *studio, const Track &track)
 
     // The voice controls. Like the consonant length, a part follows the
     // song's until it is given its own: the values shown while the box is
-    // unticked are the song's, so ticking it starts from what you heard.
+    // unticked are the song's, so ticking it starts from what you heard. One
+    // left blank still follows the song's.
     own_voice_ = new wxCheckBox(this, wxID_ANY, "&Voice controls just for this track");
-    own_voice_->SetValue(bool(track.voice));
+    own_voice_->SetValue(!track.voice.empty());
     new_group(this, outer);
     put(outer, own_voice_);
     own = under_tick(this, outer);
-    VoiceStyle values = track.voice ? *track.voice : studio->song_voice();
     size_t n;
     const VoiceControl *c = voice_controls(&n);
     for (size_t i = 0; i < n; ++i) {
-        wxSpinCtrl *s = spin(this, c[i].lo, c[i].hi, values.*(c[i].field));
+        auto it = track.voice.find(c[i].key);
+        wxTextCtrl *s = new wxTextCtrl(this, wxID_ANY, it != track.voice.end() ? W(std::to_string(it->second)) : wxString(),
+                                       wxDefaultPosition, sized(this, kNumberWidth));
         labelled(this, own, c[i].label, s, 0, c[i].hint);
-        enable_labelled(s, bool(track.voice));
+        select_on_focus(s);
+        step_with_arrows(s, c[i].lo, c[i].hi, studio->song_voice().*(c[i].field));
         voice_ctrls_.push_back({&c[i], s});
     }
+    if (!own_voice_->GetValue()) fill_voice_controls();
     own_voice_->Bind(wxEVT_CHECKBOX, &TrackDialog::on_own_voice, this);
     sync_velocity();
 
-    Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) { if (check_spins(this)) e.Skip(); }, wxID_OK);
+    Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
+        if (!check_spins(this)) return;
+        for (const auto &vc : voice_ctrls_)
+            if (vc.second->IsEnabled() &&
+                !check_range(this, vc.second, vc.first->label, vc.first->lo, vc.first->hi, true))
+                return;
+        e.Skip();
+    }, wxID_OK);
     fit_window(this, outer);
     name_->SetFocus();
     // selected, so what is typed replaces the name, as in a field tabbed to
@@ -2397,7 +2424,16 @@ void TrackDialog::sync_velocity() {
                                        any_voice([&vc](int v) { return voice_control_reaches(*vc.first, v); }));
 }
 
-void TrackDialog::on_own_voice(wxCommandEvent &) { sync_velocity(); }
+//: The song's value in each voice control left blank.
+void TrackDialog::fill_voice_controls() {
+    for (auto &vc : voice_ctrls_)
+        if (vc.second->IsEmpty()) vc.second->SetValue(W(std::to_string(studio_->song_voice().*(vc.first->field))));
+}
+
+void TrackDialog::on_own_voice(wxCommandEvent &) {
+    fill_voice_controls();
+    sync_velocity();
+}
 
 void TrackDialog::on_own_reverb(wxCommandEvent &) {
     enable_labelled(room_, own_reverb_->GetValue());
@@ -2426,13 +2462,12 @@ void TrackDialog::apply(Track &track) const {
     track.velocity = now;
     // None when the part is following the song, which is not the same as
     // holding a copy of what the song says now: a part that follows keeps
-    // following when the song settings change.
-    if (own_voice_->GetValue()) {
-        VoiceStyle v;
-        for (const auto &vc : voice_ctrls_) v.*(vc.first->field) = vc.second->GetValue();
-        track.voice = clean_voice(v);
-    } else {
-        track.voice.reset();
+    // following when the song settings change, and so does a control left blank.
+    track.voice.clear();
+    for (const auto &vc : voice_ctrls_) {
+        double v;
+        if (!own_voice_->GetValue() || !read_number(vc.second->GetValue(), &v)) continue;
+        track.voice[vc.first->key] = std::max(vc.first->lo, std::min(vc.first->hi, int(std::lrint(v))));
     }
     if (own_consonants_->GetValue()) track.consonants = consonants_->GetValue() / 100.0;
     else track.consonants.reset();

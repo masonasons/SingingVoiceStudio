@@ -83,4 +83,16 @@ inline VoiceStyle clean_voice(const VoiceStyle &v) {
     return out;
 }
 
+//: The controls a part sings with: the song's, with its `own` put in.
+inline VoiceStyle voice_with(const VoiceStyle &song, const OwnControls &own) {
+    size_t n;
+    const VoiceControl *c = voice_controls(&n);
+    VoiceStyle out = song;
+    for (size_t i = 0; i < n; ++i) {
+        auto it = own.find(c[i].key);
+        if (it != own.end()) out.*(c[i].field) = it->second;
+    }
+    return clean_voice(out);
+}
+
 }  // namespace svs

@@ -84,6 +84,10 @@ struct VoiceStyle {
     bool operator!=(const VoiceStyle &o) const { return !(*this == o); }
 };
 
+//: A part's own voice controls, by key (controls.h). One that is not here
+//: follows the song's.
+using OwnControls = std::map<std::string, int>;
+
 struct Phrase {
     double bpm = 120.0;
     //: The notes in order. The last one is always a marked rest of 0.4

@@ -1557,7 +1557,7 @@ void Studio::on_track_edit(wxCommandEvent &) {
         if (i == current_) relabel(list_, W("Notes in " + t.name));
         reannounce(tracks_list_, i);
         say(W(t.name + ", " + voice_name(track_voice_of(t)) + ", volume " + std::to_string(t.volume) + "%, " +
-              pan_text(t.pan) + ", " + (t.voice ? "its own voice controls" : "the song's voice controls")));
+              pan_text(t.pan) + ", " + (t.voice.empty() ? "the song's voice controls" : "voice controls of its own")));
         // a voice that cannot sing here is worth saying at once, not at Play --
         // from what the engines said at the start, not by asking one now
         for (const VoiceListing &v : voices_)

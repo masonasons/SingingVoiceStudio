@@ -456,7 +456,8 @@ json note_doc(const Note &n) {
     return d;
 }
 
-json track_doc(const Track &t) {
+//: `song`: the song's voice controls, for those the track follows
+json track_doc(const Track &t, const VoiceStyle &song = VoiceStyle()) {
     json d;
     d["name"] = t.name;
     d["program"] = t.program;
@@ -484,8 +485,18 @@ json track_doc(const Track &t) {
     d["notes"] = notes;
     if (!controllers.empty()) d["controllers"] = controllers;
     // A track with voice controls of its own writes what it has moved, which
-    // may be nothing -- an empty entry still says "its own".
-    if (t.voice) d["voice"] = voice_doc(*t.voice);
+    // may be nothing -- an empty entry still says "its own". `voice_follows`
+    // names those that follow the song's, written as they are now for a
+    // program that does not know it.
+    if (!t.voice.empty()) {
+        d["voice"] = voice_doc(voice_with(song, t.voice));
+        json follows = json::array();
+        size_t n;
+        const VoiceControl *c = voice_controls(&n);
+        for (size_t i = 0; i < n; ++i)
+            if (!t.voice.count(c[i].key)) follows.push_back(c[i].key);
+        if (!follows.empty()) d["voice_follows"] = follows;
+    }
     if (t.reverb) d["reverb"] = {{"room", t.reverb->first}, {"wet", t.reverb->second}};
     if (t.consonants) d["consonants"] = *t.consonants;
     // a backing track's file, which VocalWriter Studio knows nothing of: it
@@ -613,7 +624,15 @@ Track read_track(const json &doc, size_t index) {
                  : "Voice " + std::to_string(index + 1);
     if (const json *v = get("voice_id"); v && !v->is_null()) t.voice_id = as_int(*v, 0);
     if (const json *v = get("voice_name"); v && v->is_string()) t.voice_name = v->get<std::string>();
-    if (const json *v = get("voice")) t.voice = read_voice(*v);
+    if (const json *v = get("voice")) {
+        VoiceStyle own = read_voice(*v);
+        size_t n;
+        const VoiceControl *c = voice_controls(&n);
+        for (size_t i = 0; i < n; ++i) t.voice[c[i].key] = own.*(c[i].field);
+        if (const json *f = get("voice_follows"); f && f->is_array())
+            for (const json &key : *f)
+                if (key.is_string()) t.voice.erase(key.get<std::string>());
+    }
     if (const json *v = get("reverb")) t.reverb = read_reverb(*v);
     if (const json *v = get("consonants"); v && !v->is_null()) {
         double c = as_double(*v, -1);
@@ -658,7 +677,7 @@ json song_doc(const Song &song) {
     doc["time_signature"] = {song.sig.first, song.sig.second};
     doc["consonants"] = double(song.consonants);
     json tracks = json::array();
-    for (const Track &t : song.tracks) tracks.push_back(track_doc(t));
+    for (const Track &t : song.tracks) tracks.push_back(track_doc(t, song.voice));
     doc["tracks"] = tracks;
     json v = voice_doc(song.voice);
     if (!v.empty()) doc["voice"] = v;
