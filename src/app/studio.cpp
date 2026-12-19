@@ -2906,7 +2906,7 @@ void Studio::on_export_tracks(wxCommandEvent &) {
         return;
     }
     bool any = false;
-    for (const Track &t : song_.tracks) any = any || !t.notes.empty();
+    for (const Track &t : song_.tracks) any = any || (sings(t) && !t.is_backing());
     if (!any) {
         say("nothing to export: no track has any notes in it");
         return;
