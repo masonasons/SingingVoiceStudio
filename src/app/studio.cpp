@@ -2933,7 +2933,7 @@ void Studio::on_export_tracks(wxCommandEvent &) {
         save_settings(settings_);
     }
     std::string folder = U(dlg.GetPath());
-    std::string base = path_.empty() ? "song" : base_name(strip_extension(path_));
+    std::string base = song_name();
     auto jobs = std::make_shared<std::vector<std::pair<Track, std::string>>>();
     for (const auto &j : export_jobs(song_.tracks, folder, base, kExportExtensions[kind]))
         jobs->push_back({*j.first, j.second});
