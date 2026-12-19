@@ -3145,6 +3145,7 @@ bool Studio::may_discard(const wxString &what) {
 //: Replace the song with what was loaded or imported.
 void Studio::take(const Song &song, const std::string &path) {
     drop_playback();
+    ++song_count_;
     song_ = song;
     resolve_voice_names(song_, voices_);
     if (song_.tracks.empty()) {
@@ -3170,6 +3171,7 @@ void Studio::on_new(wxCommandEvent &) {
     if (!may_discard("Start a new song")) return;
     to_tracks();
     drop_playback();
+    ++song_count_;
     Track t;
     t.name = "Voice 1";
     t.program = track().program;
@@ -3614,10 +3616,12 @@ void Studio::take_midi(const std::string &path, bool append) {
         std::sort(words.begin(), words.end());
         say(W("looking up " + plural(words.size(), "word")));
         std::vector<ImportedPart> parts_copy = got.parts;
+        int song = song_count_;
         lookup(
             words,
-            [this, parts_copy, pending](std::map<std::string, std::vector<std::string>> found) {
-                imported_words(parts_copy, found, pending);
+            [this, parts_copy, pending, song](std::map<std::string, std::vector<std::string>> found) {
+                // another song may have come in while the engines were busy
+                if (song == song_count_) imported_words(parts_copy, found, pending);
             },
             true);
     }

@@ -330,6 +330,8 @@ private:
     int export_shown_ = 0;       // thousandths
     //: the name of the file the song was imported from, for a song not yet saved
     std::string import_name_;
+    //: how many songs have come in, so that an import's words go on its own
+    int song_count_ = 0;
     //: what is playing, for the cursors to follow: the song from a beat, on its clock
     bool following_ = false;
     double play_from_ = 0;
