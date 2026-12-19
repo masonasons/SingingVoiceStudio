@@ -2122,8 +2122,12 @@ void Studio::on_cut(wxCommandEvent &) {
             say("select a note first");
             return;
         }
-        wxCommandEvent e;
-        on_copy(e);
+        std::vector<Note> picked;
+        for (int i : rows) picked.push_back(notes()[size_t(i)]);
+        if (!to_clipboard(notes_to_clipboard(picked))) {
+            say("the clipboard is busy, try again");
+            return;
+        }
         for (auto it = rows.rbegin(); it != rows.rend(); ++it) notes().erase(notes().begin() + *it);
         touch();
         sync(std::min(rows[0], int(notes().size()) - 1));
