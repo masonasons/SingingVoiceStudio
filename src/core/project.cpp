@@ -69,6 +69,8 @@ const char *const kClipKey = "vocalwriter-studio-notes";
 const char *const kTrackClipKey = "vocalwriter-studio-tracks";
 //: VocalWriter's own defaults for a reverb that is asked for but not given
 const Reverb kDefaultReverb{40, 24};
+//: how near a bar line counts as on it, in beats
+const double kBarSlack = 5e-4;
 const char *const kBadInNames = "\\/:*?\"<>|";
 
 double round_to(double v, int places) {
@@ -159,8 +161,9 @@ double bar_beats(Sig sig) {
 
 std::pair<int, double> bar_and_beat(double position, Sig sig) {
     double span = bar_beats(sig);
-    int bar = int(std::floor(position / span));
-    double within = position - bar * span;
+    // triplets can add up to a hair less than the bar line they end on
+    int bar = int(std::floor((position + kBarSlack) / span));
+    double within = std::max(0.0, position - bar * span);
     return {bar + 1, within * sig.second / 4.0 + 1};
 }
 
