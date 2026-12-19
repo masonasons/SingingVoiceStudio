@@ -425,7 +425,8 @@ private:
     Studio *studio_;
     void fill_voices(int select);
     void sync_velocity();
-    bool changes_to_vocalwriter_ = false;
+    //: the voices the track changes to further on
+    std::vector<int> changes_to_;
     struct Engine {
         std::string name;
         bool available;

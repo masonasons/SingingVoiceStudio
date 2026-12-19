@@ -49,6 +49,8 @@ VocalWriter's voices have [a section of their own](#vocalwriters-own-sequencer).
 - SharpVox is sung through its singing layer, with a pitch in every 5 ms frame.
 - TGSpeechBox's own rules join the sounds, each given the length the studio gives it, and its synthesiser takes the pitch from the curve at every sample.
 
+Track settings greys the voice controls the track's voice does not use. VocalWriter's voices use them all. The others take the vibrato, detune and portamento from the curve, except that DECtalk keeps a vibrato of its own. The SSI-263 takes the colour too, and SharpVox the breath.
+
 A phrase outside the notes an engine sings is moved whole octaves into them:
 
 | engine | notes it sings |

@@ -7,12 +7,14 @@
 // its default, so a song that sets none of them sounds exactly as it did
 // before they existed. The other engines take what they can from them: the
 // vibrato, the detune and the portamento all become part of the pitch curve
-// (see pitch.h); the colour, chorus and breath are VocalWriter's alone.
+// (see pitch.h); of the others the SSI-263 takes the colour and SharpVox the
+// breath (voice_control_reaches).
 #pragma once
 
 #include <map>
 #include <string>
 
+#include "voices/family.h"
 #include "voices/singer.h"
 
 namespace svs {
@@ -49,6 +51,19 @@ inline const VoiceControl *voice_controls(size_t *count) {
     };
     *count = sizeof table / sizeof table[0];
     return table;
+}
+
+//: Whether a voice control reaches a voice. VocalWriter's voices take them
+//: all, an instrument none; DECtalk keeps a vibrato of its own.
+inline bool voice_control_reaches(const VoiceControl &c, int voice) {
+    if (is_vocalwriter_voice(voice)) return true;
+    if (is_instrument(voice)) return false;
+    int engine = voice / kFamilySpan * kFamilySpan;
+    if (c.field == &VoiceStyle::color) return engine == kSsi263Base;
+    if (c.field == &VoiceStyle::breath) return engine == kSharpVoxBase;
+    if (c.field == &VoiceStyle::chorus) return false;
+    if (c.field == &VoiceStyle::vibrato || c.field == &VoiceStyle::vibrato_rate) return engine != kDectalkBase;
+    return true;
 }
 
 //: Clamp every control into its range.

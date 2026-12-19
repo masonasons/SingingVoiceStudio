@@ -2237,7 +2237,7 @@ std::vector<int> MidiChannelsDialog::channels() const {
 
 TrackDialog::TrackDialog(wxWindow *parent, Studio *studio, const Track &track)
     : wxDialog(parent, wxID_ANY, "Track settings"), studio_(studio) {
-    for (const auto &v : voice_changes(track)) changes_to_vocalwriter_ = changes_to_vocalwriter_ || uses_velocity(v.second);
+    for (const auto &v : voice_changes(track)) changes_to_.push_back(v.second);
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
     name_ = new wxTextCtrl(this, wxID_ANY, W(track.name), wxDefaultPosition, sized(this, kChoiceWidth));
     labelled(this, outer, "Name", name_);
@@ -2367,22 +2367,27 @@ void TrackDialog::fill_voices(int select) {
 }
 
 //: The velocity is VocalWriter's alone, its voices' and its instruments',
-//: so it is greyed for another engine.
+//: so it is greyed for another engine, and so is each voice control the
+//: engine does not take (voice_control_reaches).
 void TrackDialog::sync_velocity() {
     const Engine &e = engines_[size_t(std::max(0, engine_->GetSelection()))];
-    // or one of VocalWriter's the track changes to further on
-    enable_labelled(velocity_, changes_to_vocalwriter_ || (!e.voices.empty() && uses_velocity(e.voices.front().id)));
+    // the engine's voices, and those the track changes to further on
+    auto any_voice = [&](auto takes) {
+        return (!e.voices.empty() && takes(e.voices.front().id)) ||
+               std::any_of(changes_to_.begin(), changes_to_.end(), takes);
+    };
+    enable_labelled(velocity_, any_voice([](int v) { return uses_velocity(v); }));
     // an instrument has no consonants and no voice to set up
     bool sings = e.voices.empty() || !is_instrument(e.voices.front().id);
     own_consonants_->Enable(sings);
     enable_labelled(consonants_, sings && own_consonants_->GetValue());
     own_voice_->Enable(sings);
-    for (auto &vc : voice_ctrls_) enable_labelled(vc.second, sings && own_voice_->GetValue());
+    for (auto &vc : voice_ctrls_)
+        enable_labelled(vc.second, sings && own_voice_->GetValue() &&
+                                       any_voice([&vc](int v) { return voice_control_reaches(*vc.first, v); }));
 }
 
-void TrackDialog::on_own_voice(wxCommandEvent &) {
-    for (auto &vc : voice_ctrls_) enable_labelled(vc.second, own_voice_->GetValue());
-}
+void TrackDialog::on_own_voice(wxCommandEvent &) { sync_velocity(); }
 
 void TrackDialog::on_own_reverb(wxCommandEvent &) {
     enable_labelled(room_, own_reverb_->GetValue());
