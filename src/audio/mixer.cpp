@@ -1155,6 +1155,11 @@ Mixed Mixer::mix_locked(const RenderRequest &req, bool whole) {
     // the tracks begin the pre-roll before the cursor when playing
     const long pre = whole ? 0 : round_half_even(kPreRoll * kSampleRate);
     for (size_t k = 0; k < ys.size(); ++k) n = std::max(n, ys[k].size() / size_t(chans[k]));
+    // an export runs on to the song's end, whatever sings it
+    if (whole && req.end > 0) {
+        double left = req.clock().seconds(req.end) - req.clock().seconds(req.start);
+        n = std::max(n, size_t(std::max(0L, round_half_even(left * kSampleRate))));
+    }
     bool stereo = false;
     for (const PartRequest &t : req.tracks) stereo = stereo || panned(t);
     for (const auto &g : groups) stereo = stereo || g.first.second > 0;
