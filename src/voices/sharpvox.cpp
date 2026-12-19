@@ -73,11 +73,11 @@ struct Voice {
     double gain;
 };
 const Voice kVoices[] = {
-    {"Paul", "paul", 1.02},       {"Beth", "beth", 1.16},   {"Chris", "chris", 1.15},
+    {"Paul", "paul", 0.98},       {"Beth", "beth", 1.16},   {"Chris", "chris", 1.15},
     {"Deborah", "deborah", 1.10}, {"Jack", "jack", 1.16},   {"Jess", "jess", 1.20},
     {"John", "john", 0.97},       {"Matt", "matt", 0.93},   {"Pirate", "pirate", 0.48},
     {"Tommy", "tommy", 0.99},     {"Whisper", "whisper", 1.41},
-    {"Dan", "dan", 1.29},
+    {"Dan", "dan", 1.20},
 };
 constexpr int kVoiceCount = int(sizeof kVoices / sizeof kVoices[0]);
 
