@@ -241,7 +241,7 @@ public:
         PitchCurve curve(phrase);
         std::vector<Piece> pieces = lay_out(phrase, curve);
 
-        std::lock_guard<std::mutex> lock(g_engine);
+        std::unique_lock<std::mutex> lock(g_engine);
         // A synth a phrase, so that a phrase sings the same each time: the
         // engine's noise carries on from one utterance to the next.
         std::unique_ptr<tvtts_synth, void (*)(tvtts_synth *)> synth(tvtts_create(kEngineRate),
@@ -307,6 +307,8 @@ public:
         // and silence to the end of the last rest
         long end = std::lround(curve.total() * kEngineRate);
         if (long(pcm.size()) < end) pcm.resize(size_t(end), 0);
+        synth.reset();
+        lock.unlock();   // the engine is done with: another phrase can have it
 
         std::vector<float> whole(pcm.begin(), pcm.end());
         if (retune) {
@@ -755,6 +757,7 @@ public:
     }
 
     bool available(std::string *) override { return true; }
+    bool sings_at_once() const override { return true; }
 
     std::unique_ptr<Singer> singer(int voice_id, std::string *err) override {
         int v = voice_id - kTruVoiceBase;

@@ -38,6 +38,8 @@ private:
     //: the SoundFonts' families made again if set_soundfonts has been called
     void soundfonts_locked();
     std::mutex mu_;
+    //: held while a singer is made, as any thread may ask for one
+    std::mutex making_;
     std::vector<std::unique_ptr<Family>> families_;
     //: the families of SoundFonts no longer loaded, kept for whatever may
     //: still hold one

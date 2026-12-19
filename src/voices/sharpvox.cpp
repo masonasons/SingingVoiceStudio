@@ -263,6 +263,7 @@ public:
     }
 
     bool available(std::string *) override { return true; }
+    bool sings_at_once() const override { return true; }
 
     std::unique_ptr<Singer> singer(int voice_id, std::string *err) override {
         int v = voice_id - kSharpVoxBase;
@@ -270,6 +271,8 @@ public:
             if (err) *err = "There is no SharpVox voice number " + std::to_string(voice_id) + ".";
             return nullptr;
         }
+        // its sine table, made with the first synthesiser, before any thread sings
+        static const SharpVox::Synthesizer first(kEngineRate);
         return std::make_unique<SharpVoxSinger>(v);
     }
 };

@@ -560,6 +560,7 @@ public:
         if (why) why->clear();
         return true;
     }
+    bool sings_at_once() const override { return true; }
     std::unique_ptr<Singer> singer(int voice_id, std::string *err) override {
         for (const Preset &p : kPresets)
             if (kSsi263Base + p.offset == voice_id) return std::make_unique<Ssi263Singer>(p);

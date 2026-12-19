@@ -688,6 +688,7 @@ public:
     }
 
     bool available(std::string *) override { return true; }
+    bool sings_at_once() const override { return true; }
 
     std::unique_ptr<Singer> singer(int voice_id, std::string *err) override {
         int v = voice_id - kTgSpeechBoxBase;
