@@ -2748,14 +2748,15 @@ void Studio::stop_audio() {
     following_ = false;
 }
 
-//: Another song came in: what plays stops, and one on its way is not played.
+//: Another song came in, or Stop was pressed: what plays stops, and what is
+//: still rendering is not played.
 void Studio::drop_playback() {
     stop_audio();
     if (rendering_) discard_render_ = true;
 }
 
 void Studio::on_stop(wxCommandEvent &) {
-    stop_audio();
+    drop_playback();
     say("stopped");
 }
 

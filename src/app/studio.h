@@ -307,7 +307,7 @@ private:
     std::string midi_waiting_;   // a MIDI file to import once the voices are known
     Player player_;
     bool rendering_ = false;
-    bool discard_render_ = false;   // a new song came in while it rendered
+    bool discard_render_ = false;   // a new song or Stop came while it rendered
     std::string path_;
     //: a file opened from outside while a dialog was open, waiting for it to close
     std::string outside_waiting_;
