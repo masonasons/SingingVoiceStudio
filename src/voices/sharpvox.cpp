@@ -87,7 +87,7 @@ const Voice kVoices[] = {
     {"Deborah", "deborah", 1.16}, {"Jack", "jack", 1.44},   {"Jess", "jess", 1.15},
     {"John", "john", 1.41},       {"Matt", "matt", 1.76},   {"Pirate", "pirate", 0.65},
     {"Tommy", "tommy", 0.85},     {"Whisper", "whisper", 1.60},
-    {"Dan", "dan", 1.86},         {"Robot", "robot", 0.94},
+    {"Dan", "dan", 1.86},         {"Robot", "robot", 1.11},
 };
 constexpr int kVoiceCount = int(sizeof kVoices / sizeof kVoices[0]);
 
