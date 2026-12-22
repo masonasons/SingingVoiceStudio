@@ -7,7 +7,7 @@
 //
 // It is driven one level below text, as its own singing notation drives it
 // ("[l<80>AA<520,C4>]", DOCUMENTATION.md): the phonemes go to
-// AudioProcessor::ProcessSinging as tokens, which lays them out in a clause
+// AudioProcessor_ProcessSinging as tokens, which lays them out in a clause
 // plan with no rules of its own applied; SpeechRenderer turns the plan into
 // frames of formant targets and Synthesizer each frame into samples. Three
 // things are put in between:
@@ -25,10 +25,15 @@
 //   over is carried into the next frame, and the synthesiser glides from
 //   frame to frame, so a held note averages out exactly on its pitch.
 //
-//   The breath. SharpVox's speaker runs out of it: the pressure behind the
-//   voice falls as a phrase goes on and is let go before every pause, and the
-//   loudness and the pitch go down with it. A singer holds it, and a long
-//   phrase would end flat, so every frame is given a full one.
+//   The breath. SharpVox's voice is as loud as the pressure behind it is
+//   above the least that sets the folds going at that pitch, which rises
+//   with the pitch. Its own singer sets the pressure note by note and lets it
+//   sag through a phrase, and the pitch follows it. Here every frame is given
+//   the same multiple of the threshold at the curve's pitch, planned at that
+//   pressure, so the pitch is the curve's alone and the loudness the same on
+//   every note, up to the most pressure a frame carries (2.55 of a full
+//   breath, near 2.5 times a voice's speaking pitch), above which a note is
+//   softer.
 //
 // The synthesiser's output stage is lowered by 12 dB where it is compiled
 // (sharpvox.cmake): sung vowels held at full voice go past its 16-bit full
@@ -38,6 +43,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -46,8 +52,11 @@
 #include "voices/pitch.h"
 
 #include "AudioProcessor.h"
+#include "PhonemeDefs.h"
 #include "SpeechRenderer.h"
+#include "SynthData.h"
 #include "Synthesizer.h"
+#include "VoiceData.h"
 #include "VoicePresets.h"
 
 namespace svs {
@@ -55,9 +64,10 @@ namespace svs {
 namespace {
 
 //: the rate the engine is tuned at; resampled to the program's own after
-constexpr int kEngineRate = SharpVox::Synthesizer::KDefaultSampleRate;
-//: the breath behind a frame, in hundredths of a full one
-constexpr uint8_t kFullBreath = 100;
+constexpr int kEngineRate = Synthesizer_kDefaultSampleRate;
+// Pressure as multiple of phonation threshold. At 4.8 the synth's level and
+// spectral balance are those of a full breath at speaking pitch, on any note.
+constexpr double kPthMultiple = 4.8;
 //: what sharpvox.cmake takes off the synthesiser's output stage
 constexpr double kOutputCut = 4.0;
 
@@ -73,11 +83,11 @@ struct Voice {
     double gain;
 };
 const Voice kVoices[] = {
-    {"Paul", "paul", 1.02},       {"Beth", "beth", 1.16},   {"Chris", "chris", 1.15},
-    {"Deborah", "deborah", 1.10}, {"Jack", "jack", 1.16},   {"Jess", "jess", 1.20},
-    {"John", "john", 0.97},       {"Matt", "matt", 0.93},   {"Pirate", "pirate", 0.48},
-    {"Tommy", "tommy", 0.99},     {"Whisper", "whisper", 1.41},
-    {"Dan", "dan", 1.29},
+    {"Paul", "paul", 1.24},       {"Beth", "beth", 1.18},   {"Chris", "chris", 1.51},
+    {"Deborah", "deborah", 1.16}, {"Jack", "jack", 1.44},   {"Jess", "jess", 1.15},
+    {"John", "john", 1.41},       {"Matt", "matt", 1.76},   {"Pirate", "pirate", 0.55},
+    {"Tommy", "tommy", 0.85},     {"Whisper", "whisper", 1.60},
+    {"Dan", "dan", 1.86},
 };
 constexpr int kVoiceCount = int(sizeof kVoices / sizeof kVoices[0]);
 
@@ -91,21 +101,21 @@ struct PhoneMap {
     int16_t phon;
 };
 const PhoneMap kPhoneMap[] = {
-    {"IY", SharpVox::_IY_}, {"IH", SharpVox::_IH_}, {"EH", SharpVox::_EH_}, {"AE", SharpVox::_AE_},
-    {"AA", SharpVox::_AA_}, {"UX", SharpVox::_AH_}, {"AO", SharpVox::_AO_}, {"UH", SharpVox::_UH_},
-    {"AX", SharpVox::_AX_}, {"ER", SharpVox::_ER_}, {"EY", SharpVox::_EY_}, {"AY", SharpVox::_AY_},
-    {"OY", SharpVox::_OY_}, {"AW", SharpVox::_AW_}, {"OW", SharpVox::_OW_}, {"UW", SharpVox::_UW_},
-    {"YU", SharpVox::_YU_}, {"IR", SharpVox::_IR_}, {"XR", SharpVox::_XR_}, {"AR", SharpVox::_AR_},
-    {"OR", SharpVox::_OR_}, {"UR", SharpVox::_UR_}, {"IX", SharpVox::_IX_}, {"%", SharpVox::_SIL_},
-    {"RX", SharpVox::_RX_}, {"LX", SharpVox::_LX_}, {"EL", SharpVox::_EL_}, {"EN", SharpVox::_EN_},
-    {"w", SharpVox::_W_},   {"y", SharpVox::_Y_},   {"r", SharpVox::_R_},   {"l", SharpVox::_L_},
-    {"h", SharpVox::_HH_},  {"m", SharpVox::_M_},   {"n", SharpVox::_N_},   {"NG", SharpVox::_NG_},
-    {"f", SharpVox::_F_},   {"v", SharpVox::_V_},   {"TH", SharpVox::_TH_}, {"DH", SharpVox::_DH_},
-    {"s", SharpVox::_S_},   {"z", SharpVox::_Z_},   {"SH", SharpVox::_SH_}, {"ZH", SharpVox::_ZH_},
-    {"p", SharpVox::_P_},   {"b", SharpVox::_B_},   {"t", SharpVox::_T_},   {"d", SharpVox::_D_},
-    {"k", SharpVox::_K_},   {"g", SharpVox::_G_},   {"CH", SharpVox::_CH_}, {"JH", SharpVox::_JH_},
-    {"TX", SharpVox::_TX_}, {"Q", SharpVox::_QX_},  {"QX", SharpVox::_QX_}, {"DD", SharpVox::_DX_},
-    {"O", SharpVox::_AO_},
+    {"IY", _IY_}, {"IH", _IH_}, {"EH", _EH_}, {"AE", _AE_},
+    {"AA", _AA_}, {"UX", _AH_}, {"AO", _AO_}, {"UH", _UH_},
+    {"AX", _AX_}, {"ER", _ER_}, {"EY", _EY_}, {"AY", _AY_},
+    {"OY", _OY_}, {"AW", _AW_}, {"OW", _OW_}, {"UW", _UW_},
+    {"YU", _YU_}, {"IR", _IR_}, {"XR", _XR_}, {"AR", _AR_},
+    {"OR", _OR_}, {"UR", _UR_}, {"IX", _IX_}, {"%", _SIL_},
+    {"RX", _RX_}, {"LX", _LX_}, {"EL", _EL_}, {"EN", _EN_},
+    {"w", _W_},   {"y", _Y_},   {"r", _R_},   {"l", _L_},
+    {"h", _HH_},  {"m", _M_},   {"n", _N_},   {"NG", _NG_},
+    {"f", _F_},   {"v", _V_},   {"TH", _TH_}, {"DH", _DH_},
+    {"s", _S_},   {"z", _Z_},   {"SH", _SH_}, {"ZH", _ZH_},
+    {"p", _P_},   {"b", _B_},   {"t", _T_},   {"d", _D_},
+    {"k", _K_},   {"g", _G_},   {"CH", _CH_}, {"JH", _JH_},
+    {"TX", _TX_}, {"Q", _QX_},  {"QX", _QX_}, {"DD", _DX_},
+    {"O", _AO_},
 };
 
 const PhoneMap *find_map(const std::string &symbol) {
@@ -115,11 +125,35 @@ const PhoneMap *find_map(const std::string &symbol) {
     return nullptr;
 }
 
-SharpVox::VoiceData voice_data(int v) {
-    SharpVox::VoiceData data = SharpVox::VoiceData::baseline_voice();
-    SharpVox::VoicePresets::TryGet(kVoices[v].preset, data);
+VoiceData voice_data(int v) {
+    VoiceData data;
+    VoiceData_Init(&data);
+    VoicePresets_TryGet(kVoices[v].preset, &data);
     return data;
 }
+
+// The engine's C states, released however the phrase ends
+struct Synth {
+    SynthesizerState s;
+    Synth() { Synthesizer_Init(&s, kEngineRate); }
+    ~Synth() { Synthesizer_Free(&s); }
+    Synth(const Synth &) = delete;
+    Synth &operator=(const Synth &) = delete;
+};
+struct Processor {
+    AudioProcessorState s;
+    explicit Processor(const VoiceData &v) { AudioProcessor_Init(&s, &v); }
+    ~Processor() { AudioProcessor_Free(&s); }
+    Processor(const Processor &) = delete;
+    Processor &operator=(const Processor &) = delete;
+};
+struct Plan {
+    ClausePlan p;
+    Plan() { ClausePlan_Init(&p); }
+    ~Plan() { ClausePlan_Free(&p); }
+    Plan(const Plan &) = delete;
+    Plan &operator=(const Plan &) = delete;
+};
 
 class SharpVoxSinger : public Singer {
 public:
@@ -129,13 +163,13 @@ public:
         Sung sung;
         if (phrase.notes.empty()) return sung;
         PitchCurve curve(phrase);
-        SharpVox::Synthesizer synth(kEngineRate);
-        set_up(&synth);
-        const double frame = double(synth.SampFrameLen) / kEngineRate;
+        auto synth = std::make_unique<Synth>();
+        set_up(&synth->s);
+        const double frame = double(synth->s.SampFrameLen) / kEngineRate;
 
         // One token for each phoneme, and where each is to end, in frames from
         // the first note's start. A note with nothing in it is a silence.
-        std::vector<SharpVox::PhonemeToken> tokens;
+        std::vector<PhonemeToken> tokens;
         std::vector<long> ends;
         uint8_t breath = uint8_t(std::lround(std::clamp(phrase.style.breath, 0, 127) * 100.0 / 127.0));
         for (size_t i = 0; i < phrase.notes.size(); ++i) {
@@ -152,42 +186,67 @@ public:
                 any = true;
             }
             if (!any) {
-                tokens.push_back(token(SharpVox::_SIL_, tokens.empty(), breath));
+                tokens.push_back(token(_SIL_, tokens.empty(), breath));
                 ends.push_back(std::lround(curve.note_end(i) / frame));
             }
         }
 
         // The plan: a frame of silence, the tokens, and SharpVox's own 150 ms
         // of silence after them for the last sound to die away in.
-        SharpVox::AudioProcessor processor(voice_);
-        SharpVox::ClausePlan plan = processor.ProcessSinging(tokens);
+        Plan plan;
+        {
+            Processor processor(voice_);
+            AudioProcessor_ProcessSinging(&processor.s, tokens.data(), int32_t(tokens.size()), &plan.p);
+        }
         long done = 0;
         for (size_t t = 0; t < tokens.size(); ++t) {
             long frames = std::max(1L, ends[t] - done);
-            plan.DurBuf[t + 1] = int32_t(frames);
+            plan.p.DurBuf[t + 1] = int32_t(frames);
             done += frames;
         }
-        const int lead = plan.DurBuf[0];
+        const int lead = plan.p.DurBuf[0];
 
-        SharpVox::SpeechRenderer renderer(voice_);
         std::vector<int16_t> pcm;
-        long index = 0;
-        double carry = 0.0;
-        renderer.RenderStreaming(plan, [&](const SharpVox::Frame &f) {
-            SharpVox::Frame out = f;
-            // the synthesiser reaches a frame's F0 at the frame's end
-            double t = double(index + 1 - lead) * frame;
-            double hz = curve.hz_at(std::clamp(t, 0.0, curve.total())) - voice_.PitchOffsetHz;
-            double code = 256.0 * std::log2(std::max(hz, 20.0) / 25.0) + carry;
+
+        struct Render {
+            SynthesizerState *synth;
+            const PitchCurve *curve;
+            std::vector<int16_t> *pcm;
+            double frame, offset_hz, base_hz, carry;
+            long index, lead;
+            bool failed;
+        } r{&synth->s, &curve, &pcm, frame, double(voice_.PitchOffsetHz), double(voice_.PitchHz), 0.0, 0, lead, false};
+        // C renderer must not be unwound through, so nothing may throw out of here
+        auto on_frame = [](const Frame *f, void *user) -> bool {
+            Render &r = *static_cast<Render *>(user);
+            size_t at = r.pcm->size();
+            try {
+                r.pcm->resize(at + size_t(r.synth->SampFrameLen));
+            } catch (...) {
+                r.failed = true;
+                return false;
+            }
+            Frame out = *f;
+            // synthesiser reaches frame's F0 at frame's end
+            double t = double(r.index + 1 - r.lead) * r.frame;
+            double hz = r.curve->hz_at(std::clamp(t, 0.0, r.curve->total())) - r.offset_hz;
+            double code = 256.0 * std::log2(std::max(hz, 20.0) / 25.0) + r.carry;
             long whole = std::lround(code);
-            carry = code - double(whole);
+            r.carry = code - double(whole);
             out.F0 = int16_t(std::clamp(whole, 1L, 0x7FFL));
-            out.Drive = kFullBreath;
-            size_t at = pcm.size();
-            pcm.resize(at + size_t(synth.SampFrameLen));
-            synth.SynthesizeFrame(out, pcm.data(), int32_t(at));
-            ++index;
-        });
+            // threshold as synth computes it, 0.14 + 0.06 (F0 / speaking F0)^2 kPa against 0.96
+            double ratio = r.base_hz > 0 ? Frame_PitchToHz(out.F0) / r.base_hz : 1.0;
+            double pth = (0.14 + 0.06 * ratio * ratio) / 0.96;
+            out.Drive = uint8_t(std::clamp(std::lround(100.0 * kPthMultiple * pth), 1L, 255L));
+            out.DriveRef = out.Drive;
+            Synthesizer_SynthesizeFrame(r.synth, out, r.pcm->data(), int32_t(at));
+            ++r.index;
+            return true;
+        };
+        auto renderer = std::make_unique<SpeechRendererState>();
+        SpeechRenderer_Init(renderer.get(), &voice_);
+        SpeechRenderer_RenderStreaming(renderer.get(), &plan.p, on_frame, &r);
+        if (r.failed) throw std::bad_alloc();
 
         std::vector<float> wide(pcm.begin(), pcm.end());
         std::vector<float> samples = resample_to_output(wide, kEngineRate);
@@ -210,25 +269,25 @@ public:
 private:
     // A token as SharpVox's singing notation makes one: the first of the
     // clause begins its word; the length is set on the plan afterwards.
-    static SharpVox::PhonemeToken token(int16_t phon, bool first, uint8_t breath) {
-        SharpVox::PhonemeToken t{};
+    static PhonemeToken token(int16_t phon, bool first, uint8_t breath) {
+        PhonemeToken t{};
         t.Phon = phon;
-        t.Ctrl = SharpVox::kSingingPhon | SharpVox::kSingingDuration;
-        if (first) t.Ctrl |= SharpVox::kWord_Start | SharpVox::kContent_Word;
+        t.Ctrl = kSingingPhon | kSingingDuration;
+        if (first) t.Ctrl |= kWord_Start | kContent_Word;
         t.Aspiration = breath;
         return t;
     }
 
     // The synthesiser set up for the voice, as SharpVox's TtsEngine sets it up
     // (ResetSynthVoice), with no offset to the pitch: the curve has it.
-    void set_up(SharpVox::Synthesizer *s) const {
-        const SharpVox::VoiceData &v = voice_;
+    void set_up(SynthesizerState *s) const {
+        const VoiceData &v = voice_;
         auto hz = [](int f) { return int16_t(std::clamp(f, 100, 8000)); };
         int lo = v.LarynxOffset;
         float ts = v.TractScale > 0 ? v.TractScale : 1.0f;
-        s->SetVoice(v.NGain, true, hz(v.F4Freq + lo), v.F4BW, hz(v.F5Freq + lo), v.F5BW,
-                    hz(int(3650 * ts) + lo), 150, hz(int(4200 * ts) + lo), 100, hz(int(6000 * ts) + lo), 700,
-                    v.NasalBase, v.NasalBW, v.AGain, v.ACycle);
+        Synthesizer_SetVoice(s, v.NGain, true, hz(v.F4Freq + lo), v.F4BW, hz(v.F5Freq + lo), v.F5BW,
+                             hz(int(3650 * ts) + lo), 150, hz(int(4200 * ts) + lo), 400, hz(int(6800 * ts) + lo),
+                             1000, v.NasalBase, v.NasalBW, v.AGain, v.ACycle);
         s->Jitter = v.Jitter;
         s->Shimmer = v.Shimmer;
         s->Diplophonia = v.Diplophonia;
@@ -236,7 +295,7 @@ private:
         s->SubglottalAmt = v.SubglottalAmt;
         s->BreathAmt = v.BreathAmt;
         s->IdentityProfile = v.IdentityProfile;
-        s->OpenQuotient_set(v.OpenQuotient);
+        Synthesizer_OpenQuotient_set(s, v.OpenQuotient);
         s->OQStressLink = v.OQStressLink;
         s->OQF0Link = v.OQF0Link;
         s->BasePitchHz = v.PitchHz;
@@ -244,11 +303,11 @@ private:
         s->PharyngealAmt = v.PharyngealAmt;
         s->PitchOffsetHz = 0;
         s->LipRounding = v.LipRounding;
-        s->ComputeGlotWave(v.VGain);
+        Synthesizer_ComputeGlotWave(s, v.VGain);
     }
 
     int v_;
-    SharpVox::VoiceData voice_;
+    VoiceData voice_;
 };
 
 class SharpVoxFamily : public Family {
