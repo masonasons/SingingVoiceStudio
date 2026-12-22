@@ -314,7 +314,7 @@ Singing Voice Studio for macOS ($ARCH, macOS $MIN or later)
 Drag Singing Voice Studio to Applications and open it.
 It sings with TGSpeechBox (7 voices),
 VocalWriter 2.0 (87 voices), DECtalk (10), the SSI-263 (4), Microsoft
-Sam, Mike and Mary (33, with the SAPI 4 voice modes), SharpVox (12),
+Sam, Mike and Mary (33, with the SAPI 4 voice modes), SharpVox (13),
 BeSTspeech (6) and the Prose 2000 (3). Every engine's data is
 inside the application; see DATA-NOTICE.txt and the licenses folder in
 Contents/Resources.

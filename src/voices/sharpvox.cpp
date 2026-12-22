@@ -85,9 +85,9 @@ struct Voice {
 const Voice kVoices[] = {
     {"Paul", "paul", 1.24},       {"Beth", "beth", 1.18},   {"Chris", "chris", 1.51},
     {"Deborah", "deborah", 1.16}, {"Jack", "jack", 1.44},   {"Jess", "jess", 1.15},
-    {"John", "john", 1.41},       {"Matt", "matt", 1.76},   {"Pirate", "pirate", 0.55},
+    {"John", "john", 1.41},       {"Matt", "matt", 1.76},   {"Pirate", "pirate", 0.65},
     {"Tommy", "tommy", 0.85},     {"Whisper", "whisper", 1.60},
-    {"Dan", "dan", 1.86},
+    {"Dan", "dan", 1.86},         {"Robot", "robot", 0.94},
 };
 constexpr int kVoiceCount = int(sizeof kVoices / sizeof kVoices[0]);
 
@@ -212,10 +212,10 @@ public:
             SynthesizerState *synth;
             const PitchCurve *curve;
             std::vector<int16_t> *pcm;
-            double frame, offset_hz, base_hz, carry;
+            double frame, base_hz, carry;
             long index, lead;
             bool failed;
-        } r{&synth->s, &curve, &pcm, frame, double(voice_.PitchOffsetHz), double(voice_.PitchHz), 0.0, 0, lead, false};
+        } r{&synth->s, &curve, &pcm, frame, double(voice_.PitchHz), 0.0, 0, lead, false};
         // C renderer must not be unwound through, so nothing may throw out of here
         auto on_frame = [](const Frame *f, void *user) -> bool {
             Render &r = *static_cast<Render *>(user);
@@ -229,7 +229,7 @@ public:
             Frame out = *f;
             // synthesiser reaches frame's F0 at frame's end
             double t = double(r.index + 1 - r.lead) * r.frame;
-            double hz = r.curve->hz_at(std::clamp(t, 0.0, r.curve->total())) - r.offset_hz;
+            double hz = r.curve->hz_at(std::clamp(t, 0.0, r.curve->total()));
             double code = 256.0 * std::log2(std::max(hz, 20.0) / 25.0) + r.carry;
             long whole = std::lround(code);
             r.carry = code - double(whole);
@@ -279,7 +279,7 @@ private:
     }
 
     // The synthesiser set up for the voice, as SharpVox's TtsEngine sets it up
-    // (ResetSynthVoice), with no offset to the pitch: the curve has it.
+    // (ResetSynthVoice).
     void set_up(SynthesizerState *s) const {
         const VoiceData &v = voice_;
         auto hz = [](int f) { return int16_t(std::clamp(f, 100, 8000)); };
@@ -287,7 +287,7 @@ private:
         float ts = v.TractScale > 0 ? v.TractScale : 1.0f;
         Synthesizer_SetVoice(s, v.NGain, true, hz(v.F4Freq + lo), v.F4BW, hz(v.F5Freq + lo), v.F5BW,
                              hz(int(3650 * ts) + lo), 150, hz(int(4200 * ts) + lo), 400, hz(int(6800 * ts) + lo),
-                             1000, v.NasalBase, v.NasalBW, v.AGain, v.ACycle);
+                             1000, v.AGain, v.ACycle);
         s->Jitter = v.Jitter;
         s->Shimmer = v.Shimmer;
         s->Diplophonia = v.Diplophonia;
@@ -295,13 +295,9 @@ private:
         s->SubglottalAmt = v.SubglottalAmt;
         s->BreathAmt = v.BreathAmt;
         s->IdentityProfile = v.IdentityProfile;
-        Synthesizer_OpenQuotient_set(s, v.OpenQuotient);
-        s->OQStressLink = v.OQStressLink;
-        s->OQF0Link = v.OQF0Link;
         s->BasePitchHz = v.PitchHz;
         s->LarynxOffset = int16_t(lo);
         s->PharyngealAmt = v.PharyngealAmt;
-        s->PitchOffsetHz = 0;
         s->LipRounding = v.LipRounding;
         Synthesizer_ComputeGlotWave(s, v.VGain);
     }
