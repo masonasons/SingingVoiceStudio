@@ -88,6 +88,7 @@ const Voice kVoices[] = {
     {"John", "john", 1.41},       {"Matt", "matt", 1.76},   {"Pirate", "pirate", 0.65},
     {"Tommy", "tommy", 0.85},     {"Whisper", "whisper", 1.60},
     {"Dan", "dan", 1.86},         {"Robot", "robot", 1.11},
+    {"Mika", "mika", 1.45},
 };
 constexpr int kVoiceCount = int(sizeof kVoices / sizeof kVoices[0]);
 
@@ -295,6 +296,7 @@ private:
         s->SubglottalAmt = v.SubglottalAmt;
         s->BreathAmt = v.BreathAmt;
         s->IdentityProfile = v.IdentityProfile;
+        s->TractScale = ts;
         s->BasePitchHz = v.PitchHz;
         s->LarynxOffset = int16_t(lo);
         s->PharyngealAmt = v.PharyngealAmt;

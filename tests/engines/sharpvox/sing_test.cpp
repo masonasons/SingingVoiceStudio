@@ -192,7 +192,7 @@ int main(int argc, char **argv) {
         std::printf("  %d  %s\n", v.id, v.name.c_str());
         ids.insert(v.id);
     }
-    check(voices.size() == 13 && ids.size() == 13, "13 voices, every number different");
+    check(voices.size() == 14 && ids.size() == 14, "14 voices, every number different");
     check(voices.front().id == kSharpVoxBase && voices.front().name == "SharpVox Paul", "9000 is SharpVox Paul");
 
     std::string bad = sharpvox_self_check();
