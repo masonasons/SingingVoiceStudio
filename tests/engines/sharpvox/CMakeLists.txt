@@ -27,4 +27,6 @@ add_executable(sharpvox_sing_test
 target_compile_definitions(sharpvox_sing_test PRIVATE SVS_SOURCE_DIR="${SVS_ROOT}")
 target_compile_options(sharpvox_sing_test PRIVATE -Wall -Wextra)
 target_link_libraries(sharpvox_sing_test PRIVATE svs_sharpvox)
-target_link_options(sharpvox_sing_test PRIVATE -static -static-libgcc -static-libstdc++)
+if(WIN32)
+  target_link_options(sharpvox_sing_test PRIVATE -static -static-libgcc -static-libstdc++)
+endif()

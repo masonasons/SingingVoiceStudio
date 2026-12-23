@@ -57,9 +57,9 @@ void set_macintalk_folder(const std::string &) {}
 #ifndef SVS_HAVE_SHARPVOX
 std::unique_ptr<Family> make_sharpvox_family() {
     const char *names[] = {"Paul", "Beth", "Chris", "Deborah", "Jack", "Jess",
-                           "John", "Matt", "Pirate", "Tommy", "Whisper", "Dan"};
+                           "John", "Matt", "Pirate", "Tommy", "Whisper", "Dan", "Robot", "Mika"};
     std::vector<VoiceEntry> v;
-    for (int i = 0; i < 12; ++i) v.push_back({kSharpVoxBase + i, std::string("SharpVox ") + names[i]});
+    for (int i = 0; i < 14; ++i) v.push_back({kSharpVoxBase + i, std::string("SharpVox ") + names[i]});
     return std::make_unique<Absent>("SharpVox", v);
 }
 #endif
