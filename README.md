@@ -119,7 +119,7 @@ A controller (Note > Add controller, Ctrl+Shift+C) is a row among the notes that
 - A voice change has the track sing with another voice, any engine's.
 - VocalWriter's controls can be set here too, as a note sets them from a point inside it.
 
-Every engine sings to the tempo, 5 to 500 beats a minute (VocalWriter's went from 10 to 250), and VocalWriter's voices take the changes as their own song's.
+Every engine sings to the tempo, 5 to 500 beats a minute (VocalWriter's went from 10 to 250, in whole beats), and VocalWriter's voices take the changes as their own song's. Song settings has the tempo to two decimal places, as 97.50: type the one you want, or move it a hundredth at a time with Up and Down and a whole beat at a time with Page Up and Page Down.
 
 A track that only ever changes between VocalWriter's voices is sung, with its own sequencer turned on, as VocalWriter sang one, the change being its program change. One that goes from engine to engine is sung phrase by phrase, each phrase cut where the voice changes and sung by the voice in force.
 

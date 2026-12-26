@@ -2211,6 +2211,11 @@ double Clock::bpm_at(double beat) const {
     return now;
 }
 
+double clean_bpm(double bpm) {
+    if (!std::isfinite(bpm)) return 120;
+    return std::max(kMinBpm, std::min(kMaxBpm, std::nearbyint(bpm * 100) / 100));
+}
+
 std::vector<TempoChange> clean_tempo_changes(std::vector<TempoChange> changes) {
     std::stable_sort(changes.begin(), changes.end(),
                      [](const TempoChange &a, const TempoChange &b) { return a.beat < b.beat; });

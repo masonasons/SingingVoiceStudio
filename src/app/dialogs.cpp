@@ -75,18 +75,19 @@ struct Typed : wxClientData {
     bool leaving = false;
 };
 
-//: A spin control from `lo` to `hi`, keeping what is typed in it (Typed).
-wxSpinCtrl *spin(wxWindow *parent, int lo, int hi, int value) {
-    wxSpinCtrl *s = new wxSpinCtrl(parent, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, lo, hi,
-                                   value);
-    fit_number(s, kNumberWidth);
+//: Has spin control `s` keep what is typed in it (Typed). `settled`, if
+//: given, is called once wx has put what was typed into range. (A wxSpinCtrl
+//: on Windows is not a wxSpinCtrlBase, so either kind is taken.)
+template <class Spin>
+void keep_typed(Spin *s, std::function<void()> settled = {}) {
     Typed *typed = new Typed;
     s->SetClientObject(typed);   // the control owns it
     // before it is put into range, by wx's own handler or by GTK
-    on_leaving(s, [s, typed] {
+    on_leaving(typed_part(s), [s, typed, settled] {
         typed->text = s->GetTextValue();
         typed->leaving = true;
-        s->CallAfter([s, typed] {
+        s->CallAfter([s, typed, settled] {
+            if (settled) settled();
             typed->shown = s->GetTextValue();
             typed->leaving = false;
         });
@@ -96,25 +97,128 @@ wxSpinCtrl *spin(wxWindow *parent, int lo, int hi, int value) {
         if (!typed->leaving) typed->text.clear();
         e.Skip();
     });
+}
+
+//: A spin control from `lo` to `hi`, keeping what is typed in it (Typed).
+wxSpinCtrl *spin(wxWindow *parent, int lo, int hi, int value) {
+    wxSpinCtrl *s = new wxSpinCtrl(parent, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, lo, hi,
+                                   value);
+    fit_number(s, kNumberWidth);
+    keep_typed(s);
     return s;
+}
+
+//: `v` to `places` decimal places.
+double to_places(double v, unsigned places) {
+    double scale = std::pow(10.0, int(places));
+    return std::nearbyint(v * scale) / scale;
+}
+
+//: A spin control for a number to `places` decimal places, as 120.00, from
+//: `lo` to `hi`, keeping what is typed in it as spin() does. Up and Down move
+//: it by `step`, the last place shown, as a DAW's tempo does; Page Up and
+//: Page Down by `page`, where wx and GTK would move it ten steps. GTK takes
+//: no more places than it shows. On Windows and the Mac a number typed to
+//: more is rounded as the box is left, so that what it shows is what it
+//: holds; wx would have refused a key that made the number too long or too
+//: big, with only a beep to say so, where here anything may be typed and OK
+//: says what is wrong.
+wxSpinCtrlDouble *decimal_spin(wxWindow *parent, double lo, double hi, double value, unsigned places, double step,
+                               double page) {
+    wxSpinCtrlDouble *s = new wxSpinCtrlDouble(parent, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
+                                               wxSP_ARROW_KEYS, lo, hi, to_places(value, places), step);
+    s->SetDigits(places);
+#ifdef wxHAS_NATIVE_SPINCTRLDOUBLE
+    page_step(s, step, page);
+#else
+    s->GetText()->SetValidator(wxDefaultValidator);
+    // wx's own arrow keys and wheel step from the number the box held before
+    // anything was typed in it, and read what was typed only after: 110.75
+    // typed over 110.00, then Up, made 110.01. What is in the box is taken
+    // first, as the arrow buttons and GTK take it.
+    auto take_typed = [s, places] {
+        wxString t = s->GetTextValue();
+        t.Trim(true).Trim(false);
+        double v = 0;
+        if (!t.ToCDouble(&v) || !std::isfinite(v)) return;
+        s->SetValue(to_places(std::max(s->GetMin(), std::min(s->GetMax(), v)), places));
+        // stepping from it is a change, as typing is (keep_typed)
+        if (Typed *typed = dynamic_cast<Typed *>(s->GetClientObject())) typed->text.clear();
+    };
+    s->Bind(wxEVT_CHAR, [s, places, page, take_typed](wxKeyEvent &e) {
+        int k = e.GetKeyCode();
+        if (k == WXK_UP || k == WXK_DOWN) take_typed();
+        if (k != WXK_PAGEUP && k != WXK_PAGEDOWN) {
+            e.Skip();
+            return;
+        }
+        // in place of wx's own, which moves ten steps
+        take_typed();
+        double v = s->GetValue() + (k == WXK_PAGEUP ? page : -page);
+        s->SetValue(to_places(std::max(s->GetMin(), std::min(s->GetMax(), v)), places));
+    });
+    s->Bind(wxEVT_MOUSEWHEEL, [take_typed](wxMouseEvent &e) {
+        take_typed();
+        e.Skip();
+    });
+#endif
+    fit_number(s, kNumberWidth, wxString::FromCDouble(hi, int(places)).utf8_str());
+    keep_typed(s, [s, places] {
+        double v = s->GetValue(), kept = to_places(v, places);
+        if (kept != v) s->SetValue(kept);
+    });
+    return s;
+}
+
+//: What was typed in spin control `s`, rather than what wx made of it as the
+//: keyboard left it, unless the box has been changed since.
+template <class Spin>
+wxString typed_text(Spin *s) {
+    wxString t = s->GetTextValue();
+    Typed *typed = dynamic_cast<Typed *>(s->GetClientObject());
+    if (typed && !typed->text.empty() && (typed->leaving || t == typed->shown)) t = typed->text;
+    t.Trim(true).Trim(false);
+    return t;
+}
+
+//: `t` put back in spin control `s` as it was typed, to be put right.
+template <class Spin>
+void put_back(Spin *s, const wxString &t) {
+#ifdef __WXGTK__
+    entry_text(s, t);
+#else
+    s->SetValue(t);
+#endif
+    s->SetFocus();
+    s->SetSelection(-1, -1);
 }
 
 //: Whether spin control `s` holds a whole number in its range, as
 //: check_range: what was typed in it is checked, not what wx made of it, and
 //: it is put back in the box to be put right.
 bool check_spin(wxDialog *d, wxSpinCtrl *s) {
-    wxString t = s->GetTextValue();
-    Typed *typed = dynamic_cast<Typed *>(s->GetClientObject());
-    // what was typed, unless the box has been changed since
-    if (typed && !typed->text.empty() && (typed->leaving || t == typed->shown)) t = typed->text;
-    t.Trim(true).Trim(false);
+    wxString t = typed_text(s);
     long v = 0;
     if (t.ToLong(&v) && v >= s->GetMin() && v <= s->GetMax()) return true;
     wxMessageBox(range_said(s->GetName(), s->GetMin(), s->GetMax(), t, true), d->GetTitle(),
                  wxOK | wxICON_ERROR, d);
-    s->SetValue(t);
-    s->SetFocus();
-    s->SetSelection(-1, -1);
+    put_back(s, t);
+    return false;
+}
+
+//: Whether decimal_spin `s` holds a number in its range, as check_spin. If it
+//: does, the number goes into the box to the places it shows, as it would
+//: have if the keyboard had left the box before OK.
+bool check_decimal(wxDialog *d, wxSpinCtrlDouble *s) {
+    wxString t = typed_text(s);
+    double v = 0;
+    if (t.ToCDouble(&v) && v >= s->GetMin() && v <= s->GetMax()) {
+        s->SetValue(to_places(v, s->GetDigits()));
+        return true;
+    }
+    wxMessageBox(range_said(s->GetName(), s->GetMin(), s->GetMax(), t, false), d->GetTitle(),
+                 wxOK | wxICON_ERROR, d);
+    put_back(s, t);
     return false;
 }
 
@@ -1950,7 +2054,7 @@ SongSettingsDialog::SongSettingsDialog(wxWindow *parent, const Song &song, bool 
     : wxDialog(parent, wxID_ANY, "Song settings"), was_sig_(song.sig), was_end_(song.end),
       end_shown_(W(end_text(song.end, song.meter()))) {
     wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
-    tempo_ = spin(this, int(kMinBpm), int(kMaxBpm), int(song.bpm));
+    tempo_ = decimal_spin(this, kMinBpm, kMaxBpm, song.bpm, 2, 0.01, 1);
     labelled(this, outer, "Tempo", tempo_, 0, "beats per minute at the start; a controller changes it");
     sig_ = new wxTextCtrl(this, wxID_ANY, W(format_sig(song.sig)), wxDefaultPosition, sized(this, kNumberWidth));
     labelled(this, outer, "Time signature", sig_, 0, "as 4/4, where the bars fall from the start; a controller changes it");
@@ -1993,14 +2097,14 @@ SongSettingsDialog::SongSettingsDialog(wxWindow *parent, const Song &song, bool 
         voice_ctrls_.push_back({&c[i], s});
     }
     Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
-        if (check_spin(this, tempo_) && check_sig(this, sig_) && check_end(this, end_) && check_spins(this)) e.Skip();
+        if (check_decimal(this, tempo_) && check_sig(this, sig_) && check_end(this, end_) && check_spins(this)) e.Skip();
     }, wxID_OK);
     fit_window(this, outer);
     tempo_->SetFocus();
 }
 
 void SongSettingsDialog::apply(Song &song) const {
-    song.bpm = tempo_->GetValue();
+    song.bpm = clean_bpm(tempo_->GetValue());
     song.sig = parse_sig(U(sig_->GetValue()), was_sig_);
     // left as shown, it keeps the end it had, which may lie between the
     // thousandths of a beat it is shown in

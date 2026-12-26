@@ -219,8 +219,21 @@ void start_on(wxChoice *choice);
 //: control given a caption (labelled) is one already.
 void select_on_focus(wxWindow *field);
 //: A box for a number made `width` wide (sized), or what its two buttons and
-//: the longest number here, -1200, need if that is more: the same for each.
-void fit_number(wxSpinCtrl *box, int width);
+//: `longest`, the longest number it is for, need if that is more. The boxes
+//: of whole numbers all take -1200, so that they are the same width.
+void fit_number(wxControl *box, int width, const char *longest = "-1200");
+//: Where a control is typed in: the control itself, except a spin control for
+//: decimals on Windows and the Mac, which wx makes of a text box and arrows
+//: in a window of their own that never has the keyboard itself.
+wxWindow *typed_part(wxWindow *ctrl);
+#ifdef __WXGTK__
+//: How far Up and Down, and Page Up and Page Down, move spin control `box`:
+//: GTK has Page Up move ten times what Up does, and wx no way to change it.
+void page_step(wxWindow *box, double step, double page);
+//: `text` put in spin control `box` as it is, out of range or not a number:
+//: wx would give GTK a number as a number, and GTK put it into range at once.
+void entry_text(wxWindow *box, const wxString &text);
+#endif
 //: Has `fn` called as the keyboard leaves a field, while what was typed is
 //: still in it.
 void on_leaving(wxWindow *field, std::function<void()> fn);

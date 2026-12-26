@@ -836,12 +836,20 @@ wxWindow *labelled(wxWindow *parent, wxSizer *sizer, const wxString &label, wxWi
         new Caption(parent, wxID_ANY, hint.empty() ? label : label + " (" + hint + ")");
     ctrl->MoveAfterInTabOrder(text);
     ctrl->SetName(label);
-    set_accessible(ctrl, label, hint);
+    // the screen reader is given the name where the keyboard lands. The
+    // window round a text box and its arrows would otherwise be read before
+    // the box as a pane called wxSpinCtrlDouble, so it is given no name.
+    wxWindow *typed = typed_part(ctrl);
+    if (typed != ctrl) {
+        typed->SetName(label);
+        set_accessible(ctrl, "", "");
+    }
+    set_accessible(typed, label, hint);
 #ifdef __WXGTK__
     caption_not_label(text);
 #endif
     name_spin_buddy(ctrl, text);
-    if (wxDynamicCast(ctrl, wxSpinCtrl)) select_on_focus(ctrl);
+    if (wxDynamicCast(ctrl, wxSpinCtrl) || wxDynamicCast(ctrl, wxSpinCtrlDouble)) select_on_focus(typed);
     int row = parent->FromDIP(kRow);
     if (ctrl->HasFlag(wxTE_MULTILINE) && wxDynamicCast(ctrl, wxTextCtrl)) {
         wxBoxSizer *box = new wxBoxSizer(wxVERTICAL);
@@ -1041,6 +1049,7 @@ void select_on_focus(wxWindow *field) {
         if (wxGetMouseState().LeftIsDown()) return;
         field->CallAfter([field] {
             if (wxSpinCtrl *s = wxDynamicCast(field, wxSpinCtrl)) s->SetSelection(-1, -1);
+            else if (wxSpinCtrlDouble *d = wxDynamicCast(field, wxSpinCtrlDouble)) d->SetSelection(-1, -1);
             else if (wxTextCtrl *t = wxDynamicCast(field, wxTextCtrl)) t->SelectAll();
         });
     });
@@ -1048,14 +1057,32 @@ void select_on_focus(wxWindow *field) {
 
 // GTK's buttons take more room than Windows' arrows, and one was cut off. It
 // also has a box as wide as its own range needs, if it is let.
-void fit_number(wxSpinCtrl *box, int width) {
+void fit_number(wxControl *box, int width, const char *longest) {
     int wide = sized(box, width).x;
 #ifdef __WXGTK__
-    const char *longest = "-1200";
     gtk_entry_set_width_chars(GTK_ENTRY(box->GetHandle()), int(strlen(longest)));
     wide = std::max(wide, box->GetSizeFromText(longest).x);
+#else
+    (void)longest;
 #endif
     box->SetMinSize(wxSize(wide, -1));
+}
+
+#ifdef __WXGTK__
+void page_step(wxWindow *box, double step, double page) {
+    gtk_spin_button_set_increments(GTK_SPIN_BUTTON(box->GetHandle()), step, page);
+}
+
+void entry_text(wxWindow *box, const wxString &text) {
+    gtk_entry_set_text(GTK_ENTRY(box->GetHandle()), text.utf8_str());
+}
+#endif
+
+wxWindow *typed_part(wxWindow *ctrl) {
+#ifndef wxHAS_NATIVE_SPINCTRLDOUBLE
+    if (wxSpinCtrlDouble *s = wxDynamicCast(ctrl, wxSpinCtrlDouble)) return s->GetText();
+#endif
+    return ctrl;
 }
 
 // GTK puts a number typed in a spin control into its range as it is left, and

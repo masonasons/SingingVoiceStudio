@@ -233,7 +233,8 @@ public:
     void apply(Song &song) const;
 
 private:
-    wxSpinCtrl *tempo_, *consonants_, *room_, *wet_;
+    wxSpinCtrlDouble *tempo_;
+    wxSpinCtrl *consonants_, *room_, *wet_;
     wxTextCtrl *sig_, *end_;
     wxCheckBox *anticipate_;
     Sig was_sig_;
