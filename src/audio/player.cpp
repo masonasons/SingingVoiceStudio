@@ -13,9 +13,14 @@ namespace svs {
 // One output device, opened the first time something is played and kept;
 // started for each sound and stopped when it ends or is stopped. The audio
 // thread reads the samples it is given and nothing else: the buffer is
-// swapped under a lock it only ever tries for, so it never waits on the
-// window -- if the window is mid-swap it plays a few milliseconds of silence.
+// swapped under a lock held for that alone, so it hardly ever waits on the
+// window. A song is megabytes, so none is let go of until after it.
 struct Player::Impl {
+    using Samples = std::shared_ptr<const std::vector<float>>;
+    //: how long one sound takes to go over into the one swapped for it, in
+    //: frames: 10 ms
+    static constexpr size_t kOver = kSampleRate / 100;
+
     ma_device device;
     bool opened = false;
     //: the device asked for by name, empty for the system's own, and whether
@@ -26,8 +31,12 @@ struct Player::Impl {
     ma_context context;
     bool listing = false;
     std::mutex mu;
-    std::shared_ptr<const std::vector<float>> samples;
+    Samples samples;
     int channels = 1;
+    //: the sound swapped out, and the frames of it still to be heard
+    Samples was;
+    int was_channels = 1;
+    size_t over = 0;
     std::atomic<size_t> frame{0};
     std::atomic<bool> done{true};
 
@@ -35,8 +44,8 @@ struct Player::Impl {
         Impl *self = static_cast<Impl *>(d->pUserData);
         float *o = static_cast<float *>(out);
         std::memset(o, 0, sizeof(float) * count * 2);
-        std::unique_lock<std::mutex> lock(self->mu, std::try_to_lock);
-        if (!lock.owns_lock() || !self->samples || self->done) return;
+        std::lock_guard<std::mutex> lock(self->mu);
+        if (!self->samples || self->done) return;
         const std::vector<float> &y = *self->samples;
         size_t ch = size_t(self->channels);
         size_t frames = y.size() / ch;
@@ -45,6 +54,13 @@ struct Player::Impl {
         for (; n < count && at + n < frames; ++n) {
             float l = y[(at + n) * ch];
             float r = ch == 2 ? y[(at + n) * ch + 1] : l;
+            if (self->over > 0) {
+                const std::vector<float> &w = *self->was;
+                size_t wch = size_t(self->was_channels), i = (at + n) * wch;
+                float part = float(self->over--) / float(kOver + 1);
+                l += ((i < w.size() ? w[i] : 0.0f) - l) * part;
+                r += ((i < w.size() ? w[i + wch - 1] : 0.0f) - r) * part;
+            }
             o[n * 2] = l;
             o[n * 2 + 1] = r;
         }
@@ -138,9 +154,12 @@ bool Player::play(std::shared_ptr<const std::vector<float>> samples, int channel
     // one that was not there may have been plugged in since
     if (impl_->opened && impl_->absent && !ma_device_is_started(&impl_->device)) impl_->close();
     if (!impl_->open()) return false;
+    Impl::Samples was;
     {
         std::lock_guard<std::mutex> lock(impl_->mu);
-        impl_->samples = std::move(samples);
+        impl_->samples.swap(samples);
+        impl_->was.swap(was);
+        impl_->over = 0;
         impl_->channels = channels == 2 ? 2 : 1;
         impl_->frame = 0;
         impl_->done = false;
@@ -157,16 +176,23 @@ bool Player::swap(std::shared_ptr<const std::vector<float>> samples, int channel
     if (!samples || samples->empty()) return false;
     std::lock_guard<std::mutex> lock(impl_->mu);
     if (impl_->done || !impl_->samples) return false;
-    impl_->samples = std::move(samples);
+    // what `samples` is left with, the sound before last, goes after the lock
+    impl_->samples.swap(samples);
+    impl_->was.swap(samples);
+    impl_->was_channels = impl_->channels;
+    impl_->over = Impl::kOver;
     impl_->channels = channels == 2 ? 2 : 1;
     return true;
 }
 
 void Player::stop() {
+    Impl::Samples samples, was;
     {
         std::lock_guard<std::mutex> lock(impl_->mu);
         impl_->done = true;
-        impl_->samples.reset();
+        impl_->samples.swap(samples);
+        impl_->was.swap(was);
+        impl_->over = 0;
     }
     if (impl_->opened && ma_device_is_started(&impl_->device)) ma_device_stop(&impl_->device);
 }

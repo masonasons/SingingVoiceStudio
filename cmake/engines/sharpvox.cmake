@@ -45,13 +45,19 @@ configure_file(${CMAKE_CURRENT_BINARY_DIR}/sharpvox/next/Synthesizer.cpp
                ${CMAKE_CURRENT_BINARY_DIR}/sharpvox/Synthesizer.cpp COPYONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${SVS_SHARPVOX_DIR}/src/Synthesizer.cpp)
 
+# the profiles are in C from 17 December 2026, and in C++ before
+set(SVS_SHARPVOX_PROFILES ${SVS_SHARPVOX_DIR}/src/IdentityProfiles.c)
+if(NOT EXISTS ${SVS_SHARPVOX_PROFILES})
+  set(SVS_SHARPVOX_PROFILES ${SVS_SHARPVOX_DIR}/src/IdentityProfiles.cpp)
+endif()
+
 set(SVS_SHARPVOX_ENGINE_SOURCES
   ${SVS_SHARPVOX_DIR}/src/AudioProcessor.cpp
   ${SVS_SHARPVOX_DIR}/src/SpeechRenderer.cpp
   ${SVS_SHARPVOX_DIR}/src/PitchInterpolator.cpp
   ${SVS_SHARPVOX_DIR}/src/Tables.cpp
   ${SVS_SHARPVOX_DIR}/src/VoicePresets.cpp
-  ${SVS_SHARPVOX_DIR}/src/IdentityProfiles.cpp
+  ${SVS_SHARPVOX_PROFILES}
   ${CMAKE_CURRENT_BINARY_DIR}/sharpvox/Synthesizer.cpp
 )
 

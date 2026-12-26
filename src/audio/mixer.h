@@ -132,13 +132,17 @@ private:
     //: an export being followed, while render has one
     struct Watch;
     Watch *watch_ = nullptr;
+    //: the phrases other threads sing while this one mixes, if any
+    struct Ahead;
     //: `whole`: an export, which an engine that keeps its own time sings
     //: part by part rather than phrase by phrase
     Mixed mix_locked(const RenderRequest &req, bool whole = false);
     //: One part from `start`: mono, or stereo (`*channels` 2) if an
-    //: instrument plays any of it.
+    //: instrument plays any of it. With `ahead` still being filled nothing is
+    //: sung: the phrases other threads can sing are put in it.
     std::vector<float> track(const PartRequest &t, const Clock &clock, double end, double consonants, double start,
-                             bool early, bool whole, bool *stopped_short, std::string *error, int *channels);
+                             bool early, bool whole, bool *stopped_short, std::string *error, int *channels,
+                             Ahead *ahead);
     void keep(const std::string &key, std::shared_ptr<const std::vector<float>> sung,
               bool stopped_short, double starts_before, int channels = 1);
     //: An export of a song VocalWriter sings every part of, with no part

@@ -200,7 +200,7 @@ public:
         PitchCurve curve(phrase);
         std::vector<Piece> pieces = lay_out(phrase, curve);
 
-        std::lock_guard<std::mutex> lock(g_engine);
+        std::unique_lock<std::mutex> lock(g_engine);
         // A handle a phrase: the board's noise and its jitter carry on from one
         // utterance to the next, and a phrase should sing the same each time.
         prose_h h = nullptr;
@@ -253,6 +253,8 @@ public:
         // and silence to the end of the last rest
         long end = std::lround(curve.total() * kEngineRate);
         if (long(pcm.size()) < end) pcm.resize(size_t(end), 0);
+        close.reset();
+        lock.unlock();   // the engine is done with: another phrase can have it
 
         std::vector<float> whole(pcm.begin(), pcm.end());
         // The DSP's silence is the DAC code under its signal's bias, 240 in
@@ -688,6 +690,7 @@ public:
     }
 
     bool available(std::string *) override { return true; }
+    bool sings_at_once() const override { return true; }
 
     std::unique_ptr<Singer> singer(int voice_id, std::string *err) override {
         int v = voice_id - kProseBase;

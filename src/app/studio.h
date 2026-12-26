@@ -307,7 +307,7 @@ private:
     std::string midi_waiting_;   // a MIDI file to import once the voices are known
     Player player_;
     bool rendering_ = false;
-    bool discard_render_ = false;   // a new song came in while it rendered
+    bool discard_render_ = false;   // a new song or Stop came while it rendered
     std::string path_;
     //: a file opened from outside while a dialog was open, waiting for it to close
     std::string outside_waiting_;
@@ -330,6 +330,8 @@ private:
     int export_shown_ = 0;       // thousandths
     //: the name of the file the song was imported from, for a song not yet saved
     std::string import_name_;
+    //: how many songs have come in, so that an import's words go on its own
+    int song_count_ = 0;
     //: what is playing, for the cursors to follow: the song from a beat, on its clock
     bool following_ = false;
     double play_from_ = 0;
